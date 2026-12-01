@@ -25,6 +25,9 @@ dependencyResolutionManagement {
             version("logstash", "7.4")
             version("bouncycastle", "1.76")
             version("kotlinx-serialization", "1.9.0")
+            version("santuario", "3.0.6")
+
+            library("apache-santuario", "org.apache.santuario", "xmlsec").versionRef("santuario")
 
             library("arrow-core", "io.arrow-kt", "arrow-core").versionRef("arrow")
             library("arrow-functions", "io.arrow-kt", "arrow-functions").versionRef("arrow")

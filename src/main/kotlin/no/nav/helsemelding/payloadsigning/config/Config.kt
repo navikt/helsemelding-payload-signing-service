@@ -1,13 +1,17 @@
 package no.nav.helsemelding.payloadsigning.config
 
 import no.nav.helsemelding.payloadsigning.keystore.KeyStoreConfig
+import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateAuthority
 import kotlin.time.Duration
 
 data class Config(
     val server: Server,
     val keyStore: List<KeyStoreConfig>,
     val signing: Signing,
-    val azureAuth: AzureAuth
+    val azureAuth: AzureAuth,
+    val caList: List<CertificateAuthority>,
+    val helseId: HelseId,
+    val signering: List<KeyStoreConfig>
 )
 
 data class Server(
@@ -48,3 +52,12 @@ data class AzureAuth(
     @JvmInline
     value class AcceptedAudience(val value: String)
 }
+
+data class HelseId(
+    val nhnUrl: String,
+    val openIdConfigCacheTimeInSec: Long,
+    val issuerDefaultValue: String,
+    val jwksUrlDefaultValue: String,
+    val allowedClockSkewInMs: Long,
+    val allowedMessageGenerationGapInMs: Long
+)
