@@ -38,4 +38,19 @@ See: [payload-signing-model/README.md](payload-signing-model/README.md)
 Reusable HTTP client for Payload Signing Service.  
 See: [payload-signing-client/README.md](payload-signing-client/README.md)
 
-
+```mermaid
+---
+config:
+  htmlLabels: false
+---
+flowchart LR
+    request["POST /verify: signed XML"] --> checks{"XML signature, certificate chain and revocation checks pass?"}
+    checks -->|No| failed["400: verification error"]
+    checks -->|Yes| org["Read organization number from certificate, if present"]
+    org --> identity{"Check for a HelseID token in the message"}
+    identity -->|Invalid token| failed
+    identity -->|Valid token with personal ID| ok["200: original bytes and available signer IDs"]
+    identity -->|No token or no ID in a valid token| ocsp["Look up personal ID via OCSP"]
+    ocsp -->|Lookup succeeds| ok
+    ocsp -->|Lookup fails| failed
+```
