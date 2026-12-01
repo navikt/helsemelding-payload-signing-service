@@ -39,6 +39,10 @@ Reusable HTTP client for Payload Signing Service.
 See: [payload-signing-client/README.md](payload-signing-client/README.md)
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+---
 flowchart LR
     request["POST /verify: signed XML"] --> checks{"XML signature, certificate chain and revocation checks pass?"}
     checks -->|No| failed["400: verification error"]
