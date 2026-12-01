@@ -61,8 +61,8 @@ dependencies {
     testImplementation(testLibs.bundles.kotest)
     testImplementation(testLibs.ktor.server.test.host)
     testImplementation(testLibs.mock.oauth2.server)
+    testImplementation(testLibs.mockk)
     testImplementation(testLibs.kotest.assertions.arrow)
-    testImplementation("io.mockk:mockk:1.13.10")
     testImplementation(kotlin("test"))
 }
 
