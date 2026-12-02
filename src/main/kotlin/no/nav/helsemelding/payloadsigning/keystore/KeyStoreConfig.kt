@@ -5,6 +5,7 @@ import arrow.core.left
 import arrow.core.recover
 import arrow.core.right
 import io.github.oshai.kotlinlogging.KotlinLogging
+import no.nav.helsemelding.payloadsigning.configuration.getEnvVar
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -54,4 +55,18 @@ data class KeyStoreConfig(
             ?.use { it.readBytes() }
             ?.right()
             ?: KeyStoreError.ResourceNotFound(path).left()
+}
+
+// TODO: Unsure whether this is needed, replace with proper config?
+internal fun trustStoreConfig() = KeyStoreConfig(
+    keyStoreFilePath = getEnvVar("TRUSTSTORE_PATH", resolveDefaultTruststorePath()),
+    keyStorePass = getEnvVar("TRUSTSTORE_PWD", "123456789"),
+    keyStoreType = "PKCS12"
+)
+
+private fun resolveDefaultTruststorePath(): String? {
+    return when (getEnvVar("NAIS_CLUSTER_NAME", "lokaltest")) {
+        "dev-fss", "prod-fss" -> null
+        else -> "truststore.p12" // Basically local testing
+    }
 }

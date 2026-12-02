@@ -8,7 +8,6 @@ import no.nav.helsemelding.payloadsigning.config
 import no.nav.helsemelding.payloadsigning.keystore.KeyStoreManager
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.w3c.dom.Document
-import java.io.ByteArrayInputStream
 import java.math.BigInteger
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -40,7 +39,8 @@ sealed interface SignXmlError {
 }
 
 class SigningService(
-    val keyStoreManager: KeyStoreManager
+    val keyStoreManager: KeyStoreManager,
+    val certificateAlias: String = config().signing.certificateAlias
 ) {
 
     private val digestAlgorithm: String = "http://www.w3.org/2001/04/xmlenc#sha256"
@@ -62,12 +62,12 @@ class SigningService(
     private fun loadSigningCertificate(): Either<SignXmlError, X509Certificate> =
         Either.catch {
             keyStoreManager
-                .getCertificate(config().signing.certificateAlias)
+                .getCertificate(certificateAlias)
                 .encoded
         }
             .mapLeft { t ->
                 SignXmlError.SignatureFailed(
-                    message = "Failed to read certificate bytes (alias=${config().signing.certificateAlias})",
+                    message = "Failed to read certificate bytes (alias=$certificateAlias)",
                     cause = t
                 )
             }
@@ -103,7 +103,7 @@ class SigningService(
         Either
             .catch {
                 val cf = CertificateFactory.getInstance("X.509", provider)
-                cf.generateCertificate(ByteArrayInputStream(bytes))
+                cf.generateCertificate(bytes.inputStream())
             }
             .mapLeft { CertError.ParseFailed(it) }
             .flatMap { cert ->

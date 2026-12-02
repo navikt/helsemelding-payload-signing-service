@@ -7,6 +7,7 @@ import kotlinx.serialization.Serializable
  *
  * @property str the lowercase string value used by the service
  */
+// TODO: Remove this after it's no longer used by other services
 @Serializable
 enum class Direction(val str: String) {
     /** Incoming message — the payload signature will be verified. */

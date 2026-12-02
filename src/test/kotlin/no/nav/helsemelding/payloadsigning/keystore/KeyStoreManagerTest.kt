@@ -1,9 +1,12 @@
 package no.nav.helsemelding.payloadsigning.keystore
 
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.engine.spec.tempfile
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
 import no.nav.helsemelding.payloadsigning.config
-import org.junit.jupiter.api.Assertions
 import java.io.ByteArrayInputStream
+import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.PublicKey
 import java.security.Signature
@@ -11,10 +14,38 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Base64
 
-private const val VALID_CERTIFICATE = "MIIF3zCCA8egAwIBAgIUUGoJQcBFmK+e373AVo7zB2qc/HwwDQYJKoZIhvcNAQELBQAwezEmMCQGA1UEAwwdTmF2VGVzdCBDZXJ0aWZpY2F0ZSBBdXRob3JpdHkxCzAJBgNVBAYTAk5PMQ0wCwYDVQQIDARPU0xPMQ0wCwYDVQQHDARPU0xPMSYwJAYDVQQKDB1OYXZUZXN0IENlcnRpZmljYXRlIEF1dGhvcml0eTAeFw0yNTEyMTgxMDMyNTZaFw0yNzEyMTgxMDMyNTZaMHwxJjAkBgNVBAMMHVRFU1QgQVJCRUlEIE9HIFZFTEZFUkRTRVRBVEVOMQswCQYDVQQGEwJOTzENMAsGA1UECAwET1NMTzENMAsGA1UEBwwET1NMTzEnMCUGA1UECgweVEVTVCBBUkJFSURTIE9HIFZFTEZFUkRTRVRBVEVOMIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAt5zf0UPEB/mhT0GragrIp2VN1OehtKsXt83U39e9bmwivocL/jPGPLFOVM570LveeJ1TjSHdTfsjc5t1cKaYe/whH+tzjUe2THPLql8whc682OIobk8awA1UHgbjikQ+InaKDMLbe0ceHKDncsZL7hWUHLRuDbNO/7e3r77HtNkiTtqX9zpxbXnLdXw7MHLaS3I1F2R2gY4zSDg54nIrf3RIpupTecSzhuKCgSdpAOIKQFtRNqbo//EgSN/6rKqM9Ys2SZ8F37mpKQ65ThxJ2cDtRrgcETvhXv8+LN9QUHtA+KhqMMK24VUy5klR2rErO2aHCZtUJdSDrOgEVk645QtCfkWMbfGBtHt+fQQWIINbudEabzAPXOZ9BwBRI7C5dswa1t1O1gQzS5F5e2Rl64nsgasqKr0K2v2Wg5dgLjGB1XQuE/grskAFeqG+EX42ZYm7tJNsgDdx4PeulyXcB/Z8JfLLLjWX1Wlo19QbdS6lxwMm9JBGHGxeHpMVVGJwA0fDl2C2C6Oz3UtmUhwfIPnzuNOMhDZYQLVqnHaqq+phQuJBGV4+x3VnW13RmSWGn/Yqx7VlRgXWIyk7SJm1M2ycXcUWnO25DfB2DHhqhU3RVlfgiK5axj6gRnDJbY24K07gmkqFghkALGnIh/Q6YpG8cS+EH+VFqpVGzuDLbxUCAwEAAaNaMFgwFgYDVR0gBA8wDTALBglghEIBGgEACQkwHQYDVR0OBBYEFOLhIKIMeckR4DxqStNCfqpXXnv/MB8GA1UdIwQYMBaAFK+/92kiOry++td11/b6uIk0y5bEMA0GCSqGSIb3DQEBCwUAA4ICAQAJIx7S+1EVXE7eN4w5QqXUZqQovwatFsOhees5z0Gty16EqS9Wl0eVWgfsqLWyTKHmjgjLygtnxleNDr7NDIZHQyMVuS65gWk1IwujiwaokPvdx2HymIdPoFFstYK3mGZrM1OUvY6Ta4cx0HBNvnJ5XhCpy7Uf5cRJwTqqroDl3SzLanIOxw6faoibFxLDCMleTErXEw76ePy/3GdsiEWJgf9Du1uts6P0MFooBM/IT9j3n5t+Jk/C0kDYfetEZ8gNKE0wbh1VsWvFj2t0nn4e5XBSuckvi+XoxWFQeKRpxMbdf4stRw9oPwVVYkW3JyLznS1vQaxMGPxPfd0hCGvWkHloh+gQxmWPAGLMmFzwr0wQz90UzSUAECRtSQYFhW7KSoURZxORiBOmsM/g/j22g9QbqsL3fRy/dEV82Hm9aPY42DsgaedL9+xEm9H/4bVYaotc1r0zZ6z/wzIMXGKPlUbB0ZowNdorR3FI/UFlybLHB88Oj32AfQ6xrdlTc0y6qx5yJRp19tL7rByaeUqDu5eE98do8EKuiJkk8pbteab+YZ3Lq0o8te8fnws23NxqfgdOo8aVeGfLP9MLj5q/xZLFRj6k/WuguW0S8T+C1XPyCBC/qeWaHMZ8zjbm7bP/4DDOEi6GIVihsGGkPf2WOrlFs/NY09wfrLnvAiJMNA=="
+private const val VALID_CERTIFICATE = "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"
 private const val CERTIFICATE_ALIAS = "nav_virksomhet"
 
 class KeyStoreManagerTest : StringSpec({
+
+    "aliases preserve configured store order and do not discard duplicate names" {
+        val certificate = parseCertificate(VALID_CERTIFICATE)
+        fun testStore(vararg aliases: String): Pair<KeyStore, KeyStoreConfig> {
+            val file = tempfile()
+            val store = KeyStore.getInstance("JKS").apply {
+                load(null, null)
+                aliases.forEach { setCertificateEntry(it, certificate) }
+            }
+            file.outputStream().use { store.store(it, charArrayOf()) }
+            val savedStore = KeyStore.getInstance("JKS").apply {
+                file.inputStream().use { load(it, charArrayOf()) }
+            }
+            return savedStore to KeyStoreConfig(file.absolutePath, "", "JKS")
+        }
+
+        val (firstStore, firstConfig) = testStore("zulu", "shared")
+        val (secondStore, secondConfig) = testStore("alpha", "shared")
+        val manager = KeyStoreManager(firstConfig, secondConfig)
+        val emptyManager = KeyStoreManager()
+        val expected = firstStore.aliases().toList() + secondStore.aliases().toList()
+        val aliases = manager.aliasSequence()
+
+        repeat(2) { aliases.toList() shouldBe expected }
+        emptyManager.aliasSequence().toList() shouldBe emptyList()
+        repeat(2) { manager.aliases().toList() shouldBe expected }
+        emptyManager.aliases().toList() shouldBe emptyList()
+    }
 
     "getCertificate should return a certificate from the keystore" {
         val keyStoreManager = KeyStoreManager(*config().keyStore.toTypedArray())
@@ -22,7 +53,7 @@ class KeyStoreManagerTest : StringSpec({
         val certificate = keyStoreManager.getCertificate(CERTIFICATE_ALIAS)
         val encodedCertificate = Base64.getEncoder().encodeToString(certificate.encoded)
 
-        Assertions.assertEquals(VALID_CERTIFICATE, encodedCertificate)
+        encodedCertificate shouldBe VALID_CERTIFICATE
     }
 
     "getPrivateKey should return a matching private key from the keystore" {
@@ -31,8 +62,8 @@ class KeyStoreManagerTest : StringSpec({
 
         val privateKey = keyStoreManager.getPrivateKey(validCertificate.serialNumber)
 
-        Assertions.assertNotNull(privateKey)
-        Assertions.assertTrue(keysMatch(privateKey!!, validCertificate.publicKey))
+        val nonNullPrivateKey = privateKey.shouldNotBeNull()
+        keysMatch(nonNullPrivateKey, validCertificate.publicKey) shouldBe true
     }
 }) {
     companion object {

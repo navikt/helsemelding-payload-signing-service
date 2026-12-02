@@ -2,7 +2,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     application
-    kotlin("jvm") version "2.1.10"
+    kotlin("jvm") version "2.4.21"
     kotlin("plugin.serialization") version "2.1.10"
     id("io.ktor.plugin") version "3.0.3"
     id("org.jlleitschuh.gradle.ktlint") version "11.6.1"
@@ -53,13 +53,16 @@ dependencies {
     implementation(libs.ktor.server.content.negotiation)
     implementation(libs.ktor.server.netty)
     implementation(libs.kotlin.logging)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.bundles.bouncycastle)
     implementation(libs.token.validation.ktor.v3)
+    implementation(libs.apache.santuario)
 
     testImplementation(testLibs.bundles.kotest)
     testImplementation(testLibs.ktor.server.test.host)
     testImplementation(testLibs.mock.oauth2.server)
-    testImplementation("io.mockk:mockk:1.13.7")
+    testImplementation(testLibs.mockk)
+    testImplementation(testLibs.kotest.assertions.arrow)
     testImplementation(kotlin("test"))
 }
 

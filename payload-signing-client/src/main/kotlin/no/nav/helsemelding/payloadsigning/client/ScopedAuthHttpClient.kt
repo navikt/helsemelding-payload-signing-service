@@ -26,7 +26,7 @@ fun scopedAuthHttpClient(scope: String): () -> HttpClient = { httpClient(httpTok
 private fun httpTokenClient(): HttpClient =
     HttpClient(CIO) {
         install(HttpTimeout) {
-            connectTimeoutMillis = config().httpTokenClient.connectionTimeout.toMillis()
+            connectTimeoutMillis = config().httpTokenClient.connectionTimeout.inWholeMilliseconds
         }
         install(ContentNegotiation) {
             json(Json { ignoreUnknownKeys = true })
@@ -39,7 +39,7 @@ private fun httpClient(
 ): HttpClient =
     HttpClient(CIO) {
         install(HttpTimeout) {
-            connectTimeoutMillis = config().httpClient.connectionTimeout.toMillis()
+            connectTimeoutMillis = config().httpClient.connectionTimeout.inWholeMilliseconds
         }
         install(ContentNegotiation) { json() }
         install(Auth) {
