@@ -13,6 +13,7 @@ data class Config(
     val azureAuth: AzureAuth,
     val trustStore: KeyStoreConfig,
     val seid2OrganizationIdentifierOid: String,
+    val organizationNumberDnSearchOrder: List<String>,
     val businessCertificatePolicyOids: List<String>,
     val certificateAuthorities: List<CertificateAuthority>,
     val helseId: HelseId,
@@ -21,6 +22,9 @@ data class Config(
     init {
         require(seid2OrganizationIdentifierOid.startsWith("OID.") && oidSyntax.matches(seid2OrganizationIdentifierOid.removePrefix("OID."))) {
             "seid2OrganizationIdentifierOid must be an RFC 1779 attribute OID (for example, OID.2.5.4.97)"
+        }
+        require(organizationNumberDnSearchOrder.isNotEmpty() && organizationNumberDnSearchOrder.none { it.isBlank() }) {
+            "organizationNumberDnSearchOrder must contain at least one attribute and no blank entries"
         }
     }
 }

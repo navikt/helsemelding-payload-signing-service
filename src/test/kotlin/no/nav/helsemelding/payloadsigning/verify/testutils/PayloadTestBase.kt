@@ -113,9 +113,12 @@ abstract class PayloadTestBase(body: PayloadTestBase.() -> Unit) : StringSpec() 
             val keyStoreManager = KeyStoreManager(*config().keyStore.toTypedArray())
             val signingService = SigningService(keyStoreManager)
             val certificateValidator = CertificateValidator(crlChecker = crlChecker)
-            val ocspService = OcspStatusService(client, keyStoreManager, listOf(testCa), testBusinessPolicies, config().seid2OrganizationIdentifierOid)
+            val dnSearchOrder = config().organizationNumberDnSearchOrder
+            val ocspService = OcspStatusService(
+                client, keyStoreManager, listOf(testCa), testBusinessPolicies, config().seid2OrganizationIdentifierOid, dnSearchOrder
+            )
             val ninResolver = NinResolver(ocspStatusService = ocspService)
-            val verifySignatureService = VerifySignatureService(certificateValidator, signatureValidator, ninResolver, testBusinessPolicies)
+            val verifySignatureService = VerifySignatureService(certificateValidator, signatureValidator, ninResolver, testBusinessPolicies, dnSearchOrder)
             val processingService = ProcessingService(signingService, verifySignatureService)
 
             val meterRegistry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)

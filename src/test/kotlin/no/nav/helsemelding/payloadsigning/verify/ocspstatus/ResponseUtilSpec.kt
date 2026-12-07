@@ -17,6 +17,7 @@ import javax.security.auth.x500.X500Principal
 
 class ResponseUtilSpec : StringSpec({
     val seid2Oid = config().seid2OrganizationIdentifierOid
+    val dnSearchOrder = config().organizationNumberDnSearchOrder
     val certificate = mockk<X509Certificate> {
         every { serialNumber } returns BigInteger.ONE
         every { notBefore } returns Date(0)
@@ -30,7 +31,7 @@ class ResponseUtilSpec : StringSpec({
             every { certStatus } returns UnknownStatus()
         }
 
-        val info = createCertificateInfoFromOCSPResponse(certificate, response, "", CertificateType.PERSONAL, seid2Oid)
+        val info = createCertificateInfoFromOCSPResponse(certificate, response, "", CertificateType.PERSONAL, seid2Oid, dnSearchOrder)
             .shouldBeInstanceOf<Either.Right<CertificateInfo>>().value
 
         info.status shouldBe CertificateStatus.UNKNOWN
@@ -45,7 +46,7 @@ class ResponseUtilSpec : StringSpec({
             every { certStatus } returns revokedStatus
         }
 
-        val info = createCertificateInfoFromOCSPResponse(certificate, response, "", CertificateType.PERSONAL, seid2Oid)
+        val info = createCertificateInfoFromOCSPResponse(certificate, response, "", CertificateType.PERSONAL, seid2Oid, dnSearchOrder)
             .shouldBeInstanceOf<Either.Right<CertificateInfo>>().value
 
         info.status shouldBe CertificateStatus.REVOKED
@@ -57,7 +58,7 @@ class ResponseUtilSpec : StringSpec({
             every { certStatus } returns null
         }
 
-        val info = createCertificateInfoFromOCSPResponse(certificate, response, "", CertificateType.PERSONAL, seid2Oid)
+        val info = createCertificateInfoFromOCSPResponse(certificate, response, "", CertificateType.PERSONAL, seid2Oid, dnSearchOrder)
             .shouldBeInstanceOf<Either.Right<CertificateInfo>>().value
 
         info.status shouldBe CertificateStatus.OK

@@ -45,7 +45,8 @@ import javax.security.auth.x500.X500Principal
 class CertificateExtSpec : StringSpec({
 
     Security.addProvider(BouncyCastleProvider())
-    fun X509Certificate.organizationNumber() = testBusinessPolicies.typeOf(this).flatMap { getOrganizationNumber(it) }
+    fun X509Certificate.organizationNumber(searchOrder: List<String> = config().organizationNumberDnSearchOrder) =
+        testBusinessPolicies.typeOf(this).flatMap { getOrganizationNumber(it, searchOrder) }
 
     "SEID 2.0 requires an NTRNO value in the configured issuer attribute" {
         val cert = mockk<X509Certificate> {
@@ -116,6 +117,20 @@ class CertificateExtSpec : StringSpec({
         val cert = certificateWithPolicy("O=987654321,OU=NTRNO- 001234567", NAV_TEST_BUSINESS_POLICY_OID)
 
         cert.organizationNumber() shouldBe Either.Right("001234567")
+    }
+
+    "changing the search order changes which subject attribute supplies the organization number" {
+        val cert = certificateWithPolicy("O=987654321,OU=NTRNO-001234567", NAV_TEST_BUSINESS_POLICY_OID)
+
+        cert.organizationNumber(listOf("O", "OU")) shouldBe Either.Right("987654321")
+        cert.organizationNumber(listOf("OU", "O")) shouldBe Either.Right("001234567")
+        cert.organizationNumber(listOf("CN")) shouldBe Either.Right(null)
+    }
+
+    "an empty organization-number search order or a blank attribute is rejected" {
+        listOf(emptyList(), listOf("ou", " ")).forEach { order ->
+            shouldThrow<IllegalArgumentException> { config().copy(organizationNumberDnSearchOrder = order) }
+        }
     }
 
     "nine digits embedded in a longer RDN value are not an organization number" {

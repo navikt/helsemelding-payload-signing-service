@@ -35,8 +35,10 @@ import java.security.cert.X509Certificate
 import javax.security.auth.x500.X500Principal
 
 class OcspStatusServiceSpec : StringSpec({
-    fun serviceWith(client: HttpClient) =
-        OcspStatusService(client, mockk(), emptyList(), testBusinessPolicies, config().seid2OrganizationIdentifierOid, trustStore = mockk())
+    fun serviceWith(client: HttpClient) = OcspStatusService(
+        client, mockk(), emptyList(), testBusinessPolicies, config().seid2OrganizationIdentifierOid,
+        config().organizationNumberDnSearchOrder, trustStore = mockk()
+    )
     val service = serviceWith(mockk())
 
     "invalid nonce stops before response signature validation" {

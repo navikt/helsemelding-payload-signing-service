@@ -37,6 +37,7 @@ fun main() = SuspendApp {
             val signingService = SigningService(keyStoreManager)
             val certificateAuthorities = config().certificateAuthorities
             val businessPolicies = BusinessCertificatePolicies(config().businessCertificatePolicyOids)
+            val dnSearchOrder = config().organizationNumberDnSearchOrder
             val certificateValidator = CertificateValidator(
                 crlChecker = CRLChecker(
                     crlRetriever = CRLRetriever(
@@ -52,12 +53,14 @@ fun main() = SuspendApp {
                 keyStoreManager,
                 certificateAuthorities,
                 businessPolicies,
-                config().seid2OrganizationIdentifierOid
+                config().seid2OrganizationIdentifierOid,
+                dnSearchOrder
             )
             val verifySignatureService = VerifySignatureService(
                 certificateValidator,
                 ninResolver = NinResolver(helseIdTokenValidator, ocspStatusService),
-                businessPolicies = businessPolicies
+                businessPolicies = businessPolicies,
+                organizationNumberDnSearchOrder = dnSearchOrder
             )
             val processingService = ProcessingService(signingService, verifySignatureService)
 

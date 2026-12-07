@@ -13,6 +13,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import no.nav.helsemelding.payloadsigning.config
 import no.nav.helsemelding.payloadsigning.verify.crypto.SignatureValidator
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import no.nav.helsemelding.payloadsigning.verify.helseid.NinResolver
@@ -27,6 +28,7 @@ import org.apache.xml.security.utils.Constants
 import org.w3c.dom.Document
 
 class VerifySignatureServiceSpec : PayloadTestBase({
+    val dnSearchOrder = config().organizationNumberDnSearchOrder
 
     fun buildProcessor(ninResolver: NinResolver): VerifySignatureService {
         val crlChecker = mockk<CRLChecker>()
@@ -34,7 +36,8 @@ class VerifySignatureServiceSpec : PayloadTestBase({
         return VerifySignatureService(
             certificateValidator = CertificateValidator(crlChecker = crlChecker),
             ninResolver = ninResolver,
-            businessPolicies = testBusinessPolicies
+            businessPolicies = testBusinessPolicies,
+            organizationNumberDnSearchOrder = dnSearchOrder
         )
     }
 
@@ -93,7 +96,8 @@ class VerifySignatureServiceSpec : PayloadTestBase({
         val verifySignatureService = VerifySignatureService(
             CertificateValidator(crlChecker = crlChecker),
             ninResolver = mockk(),
-            businessPolicies = testBusinessPolicies
+            businessPolicies = testBusinessPolicies,
+            organizationNumberDnSearchOrder = dnSearchOrder
         )
         val payload: Payload = Fixtures.validCopaymentRequest()
         val request = baseRequest(bytes = payload.bytes!!)
@@ -111,7 +115,8 @@ class VerifySignatureServiceSpec : PayloadTestBase({
             certificateValidator = mockk<CertificateValidator>(),
             signatureValidator = signatureValidator,
             ninResolver = mockk(),
-            businessPolicies = testBusinessPolicies
+            businessPolicies = testBusinessPolicies,
+            organizationNumberDnSearchOrder = dnSearchOrder
         )
         val payload: Payload = Fixtures.validCopaymentRequest()
         val request = baseRequest(bytes = payload.bytes!!)
@@ -122,7 +127,9 @@ class VerifySignatureServiceSpec : PayloadTestBase({
     }
 
     "validateReadablePayload registers SIGNATURE_CHECK_FAILED without certificate when the signature element is missing" {
-        val verifySignatureService = VerifySignatureService(mockk<CertificateValidator>(), ninResolver = mockk(), businessPolicies = testBusinessPolicies)
+        val verifySignatureService = VerifySignatureService(
+            mockk<CertificateValidator>(), ninResolver = mockk(), businessPolicies = testBusinessPolicies, organizationNumberDnSearchOrder = dnSearchOrder
+        )
         val payload: Payload = Fixtures.validCopaymentRequest().copy(bytes = "<unsigned/>".toByteArray())
         val request = baseRequest(bytes = payload.bytes!!)
 
@@ -136,7 +143,9 @@ class VerifySignatureServiceSpec : PayloadTestBase({
         coEvery { certificateValidator.validateCertificate(any()) } returns Either.Left(
             VerificationError.Certificate("Certificate has expired")
         )
-        val verifySignatureService = VerifySignatureService(certificateValidator, ninResolver = mockk(), businessPolicies = testBusinessPolicies)
+        val verifySignatureService = VerifySignatureService(
+            certificateValidator, ninResolver = mockk(), businessPolicies = testBusinessPolicies, organizationNumberDnSearchOrder = dnSearchOrder
+        )
         val payload: Payload = Fixtures.validCopaymentRequest()
         val request = baseRequest(bytes = payload.bytes!!)
         val certificate = Fixtures.signingCertificate()
@@ -152,7 +161,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
         val signatureValidator = mockk<SignatureValidator>()
         val certificateValidator = mockk<CertificateValidator>()
         val verifySignatureService =
-            VerifySignatureService(certificateValidator, signatureValidator, ninResolver = mockk(), businessPolicies = testBusinessPolicies)
+            VerifySignatureService(certificateValidator, signatureValidator, mockk(), testBusinessPolicies, dnSearchOrder)
         val document = createDocument(Fixtures.validCopaymentRequest().bytes!!.inputStream())
         val keyInfo = document.getElementsByTagNameNS(Constants.SignatureSpecNS, Constants._TAG_KEYINFO).item(0)
         keyInfo.parentNode.removeChild(keyInfo)

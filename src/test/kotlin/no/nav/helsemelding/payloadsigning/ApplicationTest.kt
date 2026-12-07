@@ -195,11 +195,15 @@ fun withTestApplication(
 
         val helseIdTokenValidator = HelseIdTokenValidator()
         val businessPolicies = BusinessCertificatePolicies(config().businessCertificatePolicyOids)
-        val ocspStatusService = OcspStatusService(client, keyStoreManager, certificateAuthorities, businessPolicies, config().seid2OrganizationIdentifierOid)
+        val dnSearchOrder = config().organizationNumberDnSearchOrder
+        val ocspStatusService = OcspStatusService(
+            client, keyStoreManager, certificateAuthorities, businessPolicies, config().seid2OrganizationIdentifierOid, dnSearchOrder
+        )
         val verifySignatureService = VerifySignatureService(
             certificateValidator,
             ninResolver = NinResolver(helseIdTokenValidator, ocspStatusService),
-            businessPolicies = businessPolicies
+            businessPolicies = businessPolicies,
+            organizationNumberDnSearchOrder = dnSearchOrder
         )
         val processingService = ProcessingService(signingService, verifySignatureService)
 

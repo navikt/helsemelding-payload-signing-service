@@ -17,8 +17,6 @@ private val log = KotlinLogging.logger {}
 
 private val EXTRACT_ORGNO_PATTERN = Regex("""^(\d{9})$|^.*-\s*(\d{9})$""")
 
-private val DN_TYPES_IN_SEARCHORDER = arrayOf("ou", "serialnumber", "OID.2.5.4.97", "OID.2.5.4.5", "o")
-
 internal fun X509Certificate.getSEIDVersion(seid2OrganizationIdentifierOid: String): Either<VerificationError, SEIDVersion> = either {
     val attribute = "organizationIdentifier"
     val issuer = certificateMetadata {
@@ -44,10 +42,10 @@ fun X509Certificate.getExtension(oid: String): Either<VerificationError, ASN1Pri
     }
 }
 
-internal fun X509Certificate.getOrganizationNumber(type: CertificateType): Either<VerificationError, String?> = either {
+internal fun X509Certificate.getOrganizationNumber(type: CertificateType, dnSearchOrder: List<String>): Either<VerificationError, String?> = either {
     if (type == CertificateType.BUSINESS) {
         val dn = certificateMetadata { subjectX500Principal.getName(X500Principal.RFC1779) }.bind()
-        getOrganizationNumberFromDN(dn)
+        getOrganizationNumberFromDN(dn, dnSearchOrder)
     } else {
         null
     }
@@ -57,10 +55,10 @@ private fun newLdapName(name: String): Either<VerificationError, LdapName> =
     Either.catch { LdapName(name) }
         .mapLeft { VerificationError.Certificate("failed to create LdapName", it) }
 
-private fun getOrganizationNumberFromDN(dn: String): String? {
+private fun getOrganizationNumberFromDN(dn: String, dnSearchOrder: List<String>): String? {
     return Either.catch {
         val name = LdapName(dn)
-        DN_TYPES_IN_SEARCHORDER.forEach { type ->
+        dnSearchOrder.forEach { type ->
             val number = getOrganizationNumberFromRDN(name.rdns, type)
             if (number != null) return@catch number
         }

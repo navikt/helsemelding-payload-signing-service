@@ -20,7 +20,8 @@ internal fun createCertificateInfoFromOCSPResponse(
     singleResponse: SingleResp,
     ssn: String,
     type: CertificateType,
-    seid2OrganizationIdentifierOid: String
+    seid2OrganizationIdentifierOid: String,
+    organizationNumberDnSearchOrder: List<String>
 ): Either<VerificationError, CertificateInfo> = either {
     val certStatus: OcspCertificateStatus? = certificateMetadata { singleResponse.certStatus }.bind()
     var status = CertificateStatus.UNKNOWN
@@ -55,7 +56,7 @@ internal fun createCertificateInfoFromOCSPResponse(
     val validFrom = certificateMetadata { formatDate(certificate.notBefore) }.bind()
     val validTo = certificateMetadata { formatDate(certificate.notAfter) }.bind()
     val issuer = certificateMetadata { certificate.issuerX500Principal.name }.bind()
-    val organizationNumber = certificate.getOrganizationNumber(type).bind()
+    val organizationNumber = certificate.getOrganizationNumber(type, organizationNumberDnSearchOrder).bind()
     CertificateInfo(
         serialNumber = serialNumber,
         status = status,

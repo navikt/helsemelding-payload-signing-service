@@ -18,7 +18,8 @@ class VerifySignatureService(
     private val certificateValidator: CertificateValidator,
     private val signatureValidator: SignatureValidator = SignatureValidator(),
     private val ninResolver: NinResolver,
-    private val businessPolicies: BusinessCertificatePolicies
+    private val businessPolicies: BusinessCertificatePolicies,
+    private val organizationNumberDnSearchOrder: List<String>
 ) {
 
     suspend fun validateReadablePayload(request: PayloadRequest): Either<VerificationError, Payload> = either {
@@ -37,7 +38,7 @@ class VerifySignatureService(
                 }
             }.bind()
         val certificateType = businessPolicies.typeOf(certificate).bind()
-        val signedByOrg = certificate.getOrganizationNumber(certificateType).bind()
+        val signedByOrg = certificate.getOrganizationNumber(certificateType, organizationNumberDnSearchOrder).bind()
         val signedByPid = ninResolver.resolve(document, certificate).bind()
         Payload(
             bytes = request.bytes,
