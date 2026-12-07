@@ -5,11 +5,8 @@ import arrow.core.getOrElse
 import arrow.core.raise.either
 import io.github.oshai.kotlinlogging.KotlinLogging
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
-import org.bouncycastle.asn1.ASN1OctetString
 import org.bouncycastle.asn1.ASN1Primitive
 import org.bouncycastle.asn1.ASN1Sequence
-import org.bouncycastle.asn1.DLSequence
-import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
 import java.security.cert.X509Certificate
 import javax.naming.ldap.LdapName
@@ -17,15 +14,6 @@ import javax.naming.ldap.Rdn
 import javax.security.auth.x500.X500Principal
 
 private val log = KotlinLogging.logger {}
-
-private val businessPolicyIds = listOf(
-    "[2.16.578.1.26.1.0.9.9]", // Nav Test CA
-    "[2.16.578.1.26.1.0.3.2]", // buypass.test.policy.id.agency
-    "[2.16.578.1.26.1.3.2]", // buypass.prod.policy.id.agency
-    "[2.16.578.1.29.13.1.1.0]", // commfides.prod.policy.id.agency
-    "[2.16.578.1.29.913.1.1.0]", // commfides.test.policy.id.agency
-    "[2.16.578.1.29.13.200.1.0]" // commfides.g3.prod.policy.id.agency
-)
 
 private val EXTRACT_ORGNO_PATTERN = Regex("""^(\d{9})$|^.*-\s*(\d{9})$""")
 
@@ -54,22 +42,13 @@ fun X509Certificate.getExtension(oid: String): Either<VerificationError, ASN1Pri
     }
 }
 
-internal fun X509Certificate.getOrganizationNumber(): Either<VerificationError, String?> = either {
-    if (isBusinessCertificate().bind()) {
+internal fun X509Certificate.getOrganizationNumber(type: CertificateType): Either<VerificationError, String?> = either {
+    if (type == CertificateType.BUSINESS) {
         val dn = certificateMetadata { subjectX500Principal.getName(X500Principal.RFC1779) }.bind()
         getOrganizationNumberFromDN(dn)
     } else {
         null
     }
-}
-
-internal fun X509Certificate.isBusinessCertificate(): Either<VerificationError, Boolean> = certificateMetadata {
-    val bytes = this.getExtensionValue(Extension.certificatePolicies.id) ?: return@certificateMetadata false
-    val octetString = ASN1Primitive.fromByteArray(bytes) as ASN1OctetString
-    val policies = ASN1Primitive.fromByteArray(octetString.octets) as DLSequence
-    policies.map { policy ->
-        (policy as DLSequence).toString()
-    }.any { it in businessPolicyIds }
 }
 
 private fun newLdapName(name: String): Either<VerificationError, LdapName> =

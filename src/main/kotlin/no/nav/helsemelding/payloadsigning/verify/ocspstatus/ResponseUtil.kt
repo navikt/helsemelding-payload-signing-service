@@ -18,7 +18,8 @@ private val log = KotlinLogging.logger {}
 internal fun createCertificateInfoFromOCSPResponse(
     certificate: X509Certificate,
     singleResponse: SingleResp,
-    ssn: String
+    ssn: String,
+    type: CertificateType
 ): Either<VerificationError, CertificateInfo> = either {
     val certStatus: OcspCertificateStatus? = certificateMetadata { singleResponse.certStatus }.bind()
     var status = CertificateStatus.UNKNOWN
@@ -49,12 +50,11 @@ internal fun createCertificateInfoFromOCSPResponse(
         }
     }
     val serialNumber = certificateMetadata { certificate.serialNumber.toString() }.bind()
-    val type = getCertificateType(certificate).bind()
     val seid = certificate.getSEIDVersion().bind()
     val validFrom = certificateMetadata { formatDate(certificate.notBefore) }.bind()
     val validTo = certificateMetadata { formatDate(certificate.notAfter) }.bind()
     val issuer = certificateMetadata { certificate.issuerX500Principal.name }.bind()
-    val organizationNumber = certificate.getOrganizationNumber().bind()
+    val organizationNumber = certificate.getOrganizationNumber(type).bind()
     CertificateInfo(
         serialNumber = serialNumber,
         status = status,
@@ -72,8 +72,3 @@ internal fun createCertificateInfoFromOCSPResponse(
 internal fun formatDate(date: Date): String {
     return SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.forLanguageTag("nb")).format(date)
 }
-
-private fun getCertificateType(certificate: X509Certificate): Either<VerificationError, CertificateType> =
-    certificate.isBusinessCertificate().map {
-        if (it) CertificateType.BUSINESS else CertificateType.PERSONAL
-    }

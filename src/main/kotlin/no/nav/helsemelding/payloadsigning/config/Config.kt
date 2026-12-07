@@ -10,6 +10,7 @@ data class Config(
     val signing: Signing,
     val azureAuth: AzureAuth,
     val trustStore: KeyStoreConfig,
+    val businessCertificatePolicyOids: List<String>,
     val certificateAuthorities: List<CertificateAuthority>,
     val helseId: HelseId,
     val httpClient: HttpClientConfig

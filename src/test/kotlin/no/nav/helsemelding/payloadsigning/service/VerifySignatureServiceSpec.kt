@@ -19,6 +19,7 @@ import no.nav.helsemelding.payloadsigning.verify.helseid.NinResolver
 import no.nav.helsemelding.payloadsigning.verify.model.model.Payload
 import no.nav.helsemelding.payloadsigning.verify.testutils.PayloadTestBase
 import no.nav.helsemelding.payloadsigning.verify.testutils.asByteArray
+import no.nav.helsemelding.payloadsigning.verify.testutils.testBusinessPolicies
 import no.nav.helsemelding.payloadsigning.verify.util.createDocument
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLChecker
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateValidator
@@ -32,7 +33,8 @@ class VerifySignatureServiceSpec : PayloadTestBase({
         coEvery { crlChecker.getCRLRevocationInfo(any(), any()) } returns Either.Right(Unit)
         return VerifySignatureService(
             certificateValidator = CertificateValidator(crlChecker = crlChecker),
-            ninResolver = ninResolver
+            ninResolver = ninResolver,
+            businessPolicies = testBusinessPolicies
         )
     }
 
@@ -90,7 +92,8 @@ class VerifySignatureServiceSpec : PayloadTestBase({
         coEvery { crlChecker.getCRLRevocationInfo(any(), any()) } returns Either.Left(failure)
         val verifySignatureService = VerifySignatureService(
             CertificateValidator(crlChecker = crlChecker),
-            ninResolver = mockk()
+            ninResolver = mockk(),
+            businessPolicies = testBusinessPolicies
         )
         val payload: Payload = Fixtures.validCopaymentRequest()
         val request = baseRequest(bytes = payload.bytes!!)
@@ -107,7 +110,8 @@ class VerifySignatureServiceSpec : PayloadTestBase({
         val verifySignatureService = VerifySignatureService(
             certificateValidator = mockk<CertificateValidator>(),
             signatureValidator = signatureValidator,
-            ninResolver = mockk()
+            ninResolver = mockk(),
+            businessPolicies = testBusinessPolicies
         )
         val payload: Payload = Fixtures.validCopaymentRequest()
         val request = baseRequest(bytes = payload.bytes!!)
@@ -118,7 +122,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
     }
 
     "validateReadablePayload registers SIGNATURE_CHECK_FAILED without certificate when the signature element is missing" {
-        val verifySignatureService = VerifySignatureService(mockk<CertificateValidator>(), ninResolver = mockk())
+        val verifySignatureService = VerifySignatureService(mockk<CertificateValidator>(), ninResolver = mockk(), businessPolicies = testBusinessPolicies)
         val payload: Payload = Fixtures.validCopaymentRequest().copy(bytes = "<unsigned/>".toByteArray())
         val request = baseRequest(bytes = payload.bytes!!)
 
@@ -132,7 +136,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
         coEvery { certificateValidator.validateCertificate(any()) } returns Either.Left(
             VerificationError.Certificate("Certificate has expired")
         )
-        val verifySignatureService = VerifySignatureService(certificateValidator, ninResolver = mockk())
+        val verifySignatureService = VerifySignatureService(certificateValidator, ninResolver = mockk(), businessPolicies = testBusinessPolicies)
         val payload: Payload = Fixtures.validCopaymentRequest()
         val request = baseRequest(bytes = payload.bytes!!)
         val certificate = Fixtures.signingCertificate()
@@ -148,7 +152,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
         val signatureValidator = mockk<SignatureValidator>()
         val certificateValidator = mockk<CertificateValidator>()
         val verifySignatureService =
-            VerifySignatureService(certificateValidator, signatureValidator, ninResolver = mockk())
+            VerifySignatureService(certificateValidator, signatureValidator, ninResolver = mockk(), businessPolicies = testBusinessPolicies)
         val document = createDocument(Fixtures.validCopaymentRequest().bytes!!.inputStream())
         val keyInfo = document.getElementsByTagNameNS(Constants.SignatureSpecNS, Constants._TAG_KEYINFO).item(0)
         keyInfo.parentNode.removeChild(keyInfo)

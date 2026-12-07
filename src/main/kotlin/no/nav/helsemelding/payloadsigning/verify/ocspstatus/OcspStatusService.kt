@@ -43,13 +43,15 @@ class OcspStatusService(
     val httpClient: HttpClient,
     val signingKeyStoreManager: KeyStoreManager,
     private val certificateAuthorities: List<CertificateAuthority>,
+    private val businessPolicies: BusinessCertificatePolicies,
     private val trustStore: KeyStoreManager = KeyStoreManager(config().trustStore)
 ) {
     private val bcProvider = BouncyCastleProvider()
 
     private fun createOCSPRequest(
         certificateFromSignature: X509Certificate,
-        ocspResponderCertificate: X509Certificate
+        ocspResponderCertificate: X509Certificate,
+        certificateType: CertificateType
     ): Either<VerificationError, OCSPReq> = either {
         val extensionsGenerator = ExtensionsGenerator()
         val chainAndProvider = Either.catch {
@@ -58,10 +60,8 @@ class OcspStatusService(
         }.mapLeft { requestFailure(it) }.bind()
         extensionsGenerator.addServiceLocator(certificateFromSignature, chainAndProvider.second, chainAndProvider.first)
             .mapLeft { requestFailure(it.cause) }.bind()
-        val business = certificateFromSignature.isBusinessCertificate()
-            .mapLeft { requestFailure(it.cause) }.bind()
         Either.catch {
-            if (!business) extensionsGenerator.addSsnExtension()
+            if (certificateType == CertificateType.PERSONAL) extensionsGenerator.addSsnExtension()
             extensionsGenerator.addNonceExtension()
             val requestorSignDetails = signingKeyStoreManager.getKeyForIssuer(ocspResponderCertificate.issuerX500Principal)
             OCSPReqBuilder().apply {
@@ -118,7 +118,8 @@ class OcspStatusService(
     suspend fun getOCSPStatus(certificate: X509Certificate): Either<VerificationError, CertificateInfo> = either {
         val certificateIssuer = certificateMetadata { certificate.issuerX500Principal.name }.bind()
         val ocspResponderCertificate = getOcspResponderCertificate(certificateIssuer).bind()
-        val request = createOCSPRequest(certificate, ocspResponderCertificate).bind()
+        val certificateType = businessPolicies.typeOf(certificate).mapLeft { requestFailure(it.cause) }.bind()
+        val request = createOCSPRequest(certificate, ocspResponderCertificate, certificateType).bind()
         val responderName = certificateMetadata { ocspResponderCertificate.subjectX500Principal.name }.bind()
         log.debug { "Checking certificateAuthorities for: $responderName" }
         val ocspUrl = certificateMetadata {
@@ -133,9 +134,9 @@ class OcspStatusService(
         val requestNonce = certificateMetadata { request.getExtension(OCSPObjectIdentifiers.id_pkix_ocsp_nonce) }.bind()
         val basicResponse = validateOcspResponse(response, requestNonce, ocspResponderCertificate).bind()
         val ssn = getSSN(basicResponse).bind()
-        if (!certificate.isBusinessCertificate().bind()) validateNin(ssn).bind()
+        if (certificateType == CertificateType.PERSONAL) validateNin(ssn).bind()
         val singleResponse = certificateMetadata { basicResponse.responses[0] }.bind()
-        createCertificateInfoFromOCSPResponse(certificate, singleResponse, ssn).bind()
+        createCertificateInfoFromOCSPResponse(certificate, singleResponse, ssn, certificateType).bind()
     }
 
     internal fun validateNin(nin: String): Either<VerificationError, Unit> = either {

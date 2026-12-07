@@ -31,6 +31,7 @@ import no.nav.helsemelding.payloadsigning.service.SigningService
 import no.nav.helsemelding.payloadsigning.service.VerifySignatureService
 import no.nav.helsemelding.payloadsigning.verify.helseid.HelseIdTokenValidator
 import no.nav.helsemelding.payloadsigning.verify.helseid.NinResolver
+import no.nav.helsemelding.payloadsigning.verify.ocspstatus.BusinessCertificatePolicies
 import no.nav.helsemelding.payloadsigning.verify.ocspstatus.OcspStatusService
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLChecker
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLRetriever
@@ -193,10 +194,12 @@ fun withTestApplication(
         )
 
         val helseIdTokenValidator = HelseIdTokenValidator()
-        val ocspStatusService = OcspStatusService(client, keyStoreManager, certificateAuthorities)
+        val businessPolicies = BusinessCertificatePolicies(config().businessCertificatePolicyOids)
+        val ocspStatusService = OcspStatusService(client, keyStoreManager, certificateAuthorities, businessPolicies)
         val verifySignatureService = VerifySignatureService(
             certificateValidator,
-            ninResolver = NinResolver(helseIdTokenValidator, ocspStatusService)
+            ninResolver = NinResolver(helseIdTokenValidator, ocspStatusService),
+            businessPolicies = businessPolicies
         )
         val processingService = ProcessingService(signingService, verifySignatureService)
 

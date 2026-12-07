@@ -20,6 +20,7 @@ import no.nav.helsemelding.payloadsigning.service.SigningService
 import no.nav.helsemelding.payloadsigning.service.VerifySignatureService
 import no.nav.helsemelding.payloadsigning.verify.helseid.HelseIdTokenValidator
 import no.nav.helsemelding.payloadsigning.verify.helseid.NinResolver
+import no.nav.helsemelding.payloadsigning.verify.ocspstatus.BusinessCertificatePolicies
 import no.nav.helsemelding.payloadsigning.verify.ocspstatus.OcspStatusService
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLChecker
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLRetriever
@@ -35,6 +36,7 @@ fun main() = SuspendApp {
             val keyStoreManager = KeyStoreManager(*config().keyStore.toTypedArray())
             val signingService = SigningService(keyStoreManager)
             val certificateAuthorities = config().certificateAuthorities
+            val businessPolicies = BusinessCertificatePolicies(config().businessCertificatePolicyOids)
             val certificateValidator = CertificateValidator(
                 crlChecker = CRLChecker(
                     crlRetriever = CRLRetriever(
@@ -45,10 +47,11 @@ fun main() = SuspendApp {
             )
 
             val helseIdTokenValidator = HelseIdTokenValidator()
-            val ocspStatusService = OcspStatusService(deps.verificationHttpClient, keyStoreManager, certificateAuthorities)
+            val ocspStatusService = OcspStatusService(deps.verificationHttpClient, keyStoreManager, certificateAuthorities, businessPolicies)
             val verifySignatureService = VerifySignatureService(
                 certificateValidator,
-                ninResolver = NinResolver(helseIdTokenValidator, ocspStatusService)
+                ninResolver = NinResolver(helseIdTokenValidator, ocspStatusService),
+                businessPolicies = businessPolicies
             )
             val processingService = ProcessingService(signingService, verifySignatureService)
 

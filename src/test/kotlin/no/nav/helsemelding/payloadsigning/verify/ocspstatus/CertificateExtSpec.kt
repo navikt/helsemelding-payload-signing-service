@@ -1,15 +1,21 @@
 package no.nav.helsemelding.payloadsigning.verify.ocspstatus
 
 import arrow.core.Either
+import arrow.core.flatMap
 import io.kotest.assertions.arrow.core.shouldBeLeft
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.every
 import io.mockk.mockk
+import no.nav.helsemelding.payloadsigning.config
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
+import no.nav.helsemelding.payloadsigning.verify.testutils.NAV_TEST_BUSINESS_POLICY_OID
+import no.nav.helsemelding.payloadsigning.verify.testutils.testBusinessPolicies
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.DEROctetString
+import org.bouncycastle.asn1.DERSequence
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.AccessDescription
 import org.bouncycastle.asn1.x509.AuthorityInformationAccess
@@ -17,6 +23,7 @@ import org.bouncycastle.asn1.x509.CertificatePolicies
 import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.asn1.x509.GeneralName
 import org.bouncycastle.asn1.x509.PolicyInformation
+import org.bouncycastle.asn1.x509.PolicyQualifierInfo
 import org.bouncycastle.cert.X509CertificateHolder
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
@@ -37,46 +44,70 @@ import java.util.Date
 class CertificateExtSpec : StringSpec({
 
     Security.addProvider(BouncyCastleProvider())
-    "isBusinessCertificate returns true for a known business policy OID" {
-        val cert = certificateWithPolicy("O=Test Org", "2.16.578.1.26.1.0.9.9")
-        cert.isBusinessCertificate() shouldBe Either.Right(true)
+    fun X509Certificate.organizationNumber() = testBusinessPolicies.typeOf(this).flatMap { getOrganizationNumber(it) }
+
+    "only the test configuration treats the NavTest OID as a business policy" {
+        val cert = certificateWithPolicy("O=Test Org", NAV_TEST_BUSINESS_POLICY_OID)
+        testBusinessPolicies.typeOf(cert) shouldBe Either.Right(CertificateType.BUSINESS)
+        BusinessCertificatePolicies(config().businessCertificatePolicyOids).typeOf(cert) shouldBe Either.Right(CertificateType.PERSONAL)
     }
 
-    "isBusinessCertificate returns false for a policy OID not in the business list" {
+    "a policy OID not in the business list is personal" {
         val cert = certificateWithPolicy("O=Test Org", "1.2.3.4.5.6.7.8.9")
-        cert.isBusinessCertificate() shouldBe Either.Right(false)
+        testBusinessPolicies.typeOf(cert) shouldBe Either.Right(CertificateType.PERSONAL)
     }
 
-    "isBusinessCertificate returns false when certificate has no certificate policies extension" {
+    "one unqualified Buypass policy among multiple policies is sufficient in the application" {
+        val cert = buildSelfSignedCertificate("O=Test Org") { builder ->
+            val policies = listOf("1.2.3.4", "2.16.578.1.26.1.0.3.2").map { PolicyInformation(ASN1ObjectIdentifier(it)) }
+            builder.addExtension(Extension.certificatePolicies, false, CertificatePolicies(policies.toTypedArray()))
+        }
+        BusinessCertificatePolicies(config().businessCertificatePolicyOids).typeOf(cert) shouldBe Either.Right(CertificateType.BUSINESS)
+    }
+
+    "a certificate without a policy extension is personal" {
         val cert = certificateWithoutPolicy("O=Test Org")
-        cert.isBusinessCertificate() shouldBe Either.Right(false)
+        testBusinessPolicies.typeOf(cert) shouldBe Either.Right(CertificateType.PERSONAL)
+    }
+
+    "a listed policy with qualifiers does not classify a certificate as business" {
+        val qualifiers = DERSequence(PolicyQualifierInfo("https://example.test/cps"))
+        val cert = certificateWithPolicy("O=Test Org", NAV_TEST_BUSINESS_POLICY_OID, qualifiers)
+        testBusinessPolicies.typeOf(cert) shouldBe Either.Right(CertificateType.PERSONAL)
+    }
+
+    "invalid configured OIDs are rejected before any certificate is processed" {
+        listOf("[$NAV_TEST_BUSINESS_POLICY_OID]", "1.40.3", "2..4").forEach { oid ->
+            shouldThrow<IllegalArgumentException> { BusinessCertificatePolicies(listOf(oid)) }
+                .message shouldBe "Invalid OID in businessCertificatePolicyOids: '$oid'"
+        }
     }
 
     "getOrganizationNumber returns null for a personal certificate even if the DN looks like an org number" {
         val cert = certificateWithPolicy("O=123456789", "1.2.3.4.5.6.7.8.9")
-        cert.getOrganizationNumber() shouldBe Either.Right(null)
+        cert.organizationNumber() shouldBe Either.Right(null)
     }
 
     "getOrganizationNumber extracts the org number from a business certificate" {
-        val cert = certificateWithPolicy("O=123456789", "2.16.578.1.26.1.0.9.9")
-        cert.getOrganizationNumber() shouldBe Either.Right("123456789")
+        val cert = certificateWithPolicy("O=123456789", NAV_TEST_BUSINESS_POLICY_OID)
+        cert.organizationNumber() shouldBe Either.Right("123456789")
     }
 
     "a prefixed OU number takes precedence over O and retains leading zeroes" {
-        val cert = certificateWithPolicy("O=987654321,OU=NTRNO- 001234567", "2.16.578.1.26.1.0.9.9")
+        val cert = certificateWithPolicy("O=987654321,OU=NTRNO- 001234567", NAV_TEST_BUSINESS_POLICY_OID)
 
-        cert.getOrganizationNumber() shouldBe Either.Right("001234567")
+        cert.organizationNumber() shouldBe Either.Right("001234567")
     }
 
     "nine digits embedded in a longer RDN value are not an organization number" {
-        val cert = certificateWithPolicy("O=1234567890,OU=NTRNO-123456789x", "2.16.578.1.26.1.0.9.9")
+        val cert = certificateWithPolicy("O=1234567890,OU=NTRNO-123456789x", NAV_TEST_BUSINESS_POLICY_OID)
 
-        cert.getOrganizationNumber() shouldBe Either.Right(null)
+        cert.organizationNumber() shouldBe Either.Right(null)
     }
 
     "getOrganizationNumber returns null for a business certificate without a matching org number field" {
-        val cert = certificateWithPolicy("O=Some Company Name", "2.16.578.1.26.1.0.9.9")
-        cert.getOrganizationNumber() shouldBe Either.Right(null)
+        val cert = certificateWithPolicy("O=Some Company Name", NAV_TEST_BUSINESS_POLICY_OID)
+        cert.organizationNumber() shouldBe Either.Right(null)
     }
 
     "malformed certificate policy is an error rather than missing organization metadata" {
@@ -84,7 +115,7 @@ class CertificateExtSpec : StringSpec({
             every { getExtensionValue(Extension.certificatePolicies.id) } returns byteArrayOf(1, 2, 3)
         }
 
-        cert.getOrganizationNumber().shouldBeLeft().shouldBeInstanceOf<VerificationError.OcspUnavailable>()
+        cert.organizationNumber().shouldBeLeft().shouldBeInstanceOf<VerificationError.OcspUnavailable>()
     }
 
     "absent extension is distinct from a malformed extension" {
@@ -137,9 +168,9 @@ class CertificateExtSpec : StringSpec({
     }
 }) {
     companion object {
-        private fun certificateWithPolicy(subjectDn: String, policyOid: String): X509Certificate {
+        private fun certificateWithPolicy(subjectDn: String, policyOid: String, qualifiers: DERSequence? = null): X509Certificate {
             return buildSelfSignedCertificate(subjectDn) { builder ->
-                val policies = CertificatePolicies(arrayOf(PolicyInformation(ASN1ObjectIdentifier(policyOid))))
+                val policies = CertificatePolicies(PolicyInformation(ASN1ObjectIdentifier(policyOid), qualifiers))
                 builder.addExtension(Extension.certificatePolicies, false, policies)
             }
         }

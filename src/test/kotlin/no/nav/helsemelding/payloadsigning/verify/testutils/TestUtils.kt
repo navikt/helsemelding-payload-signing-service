@@ -1,5 +1,6 @@
 package no.nav.helsemelding.payloadsigning.verify.testutils
 
+import no.nav.helsemelding.payloadsigning.verify.ocspstatus.BusinessCertificatePolicies
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.w3c.dom.Document
 import java.io.ByteArrayOutputStream
@@ -9,6 +10,9 @@ import java.security.cert.X509Certificate
 import javax.xml.transform.TransformerFactory
 import javax.xml.transform.dom.DOMSource
 import javax.xml.transform.stream.StreamResult
+
+internal const val NAV_TEST_BUSINESS_POLICY_OID = "2.16.578.1.26.1.0.9.9"
+internal val testBusinessPolicies = BusinessCertificatePolicies(listOf(NAV_TEST_BUSINESS_POLICY_OID))
 
 internal fun Document.asByteArray(): ByteArray {
     return ByteArrayOutputStream().use {

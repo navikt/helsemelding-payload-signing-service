@@ -7,6 +7,7 @@ import no.nav.helsemelding.payloadsigning.verify.crypto.SignatureValidator
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import no.nav.helsemelding.payloadsigning.verify.helseid.NinResolver
 import no.nav.helsemelding.payloadsigning.verify.model.model.Payload
+import no.nav.helsemelding.payloadsigning.verify.ocspstatus.BusinessCertificatePolicies
 import no.nav.helsemelding.payloadsigning.verify.ocspstatus.getOrganizationNumber
 import no.nav.helsemelding.payloadsigning.verify.util.createDocument
 import no.nav.helsemelding.payloadsigning.verify.util.retrievePublicX509Certificate
@@ -16,7 +17,8 @@ import no.nav.helsemelding.payloadsigning.verify.validation.certificate.Certific
 class VerifySignatureService(
     private val certificateValidator: CertificateValidator,
     private val signatureValidator: SignatureValidator = SignatureValidator(),
-    private val ninResolver: NinResolver
+    private val ninResolver: NinResolver,
+    private val businessPolicies: BusinessCertificatePolicies
 ) {
 
     suspend fun validateReadablePayload(request: PayloadRequest): Either<VerificationError, Payload> = either {
@@ -34,7 +36,8 @@ class VerifySignatureService(
                     it
                 }
             }.bind()
-        val signedByOrg = certificate.getOrganizationNumber().bind()
+        val certificateType = businessPolicies.typeOf(certificate).bind()
+        val signedByOrg = certificate.getOrganizationNumber(certificateType).bind()
         val signedByPid = ninResolver.resolve(document, certificate).bind()
         Payload(
             bytes = request.bytes,

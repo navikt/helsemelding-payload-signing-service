@@ -28,7 +28,7 @@ class ResponseUtilSpec : StringSpec({
             every { certStatus } returns UnknownStatus()
         }
 
-        val info = createCertificateInfoFromOCSPResponse(certificate, response, "")
+        val info = createCertificateInfoFromOCSPResponse(certificate, response, "", CertificateType.PERSONAL)
             .shouldBeInstanceOf<Either.Right<CertificateInfo>>().value
 
         info.status shouldBe CertificateStatus.UNKNOWN
@@ -43,7 +43,7 @@ class ResponseUtilSpec : StringSpec({
             every { certStatus } returns revokedStatus
         }
 
-        val info = createCertificateInfoFromOCSPResponse(certificate, response, "")
+        val info = createCertificateInfoFromOCSPResponse(certificate, response, "", CertificateType.PERSONAL)
             .shouldBeInstanceOf<Either.Right<CertificateInfo>>().value
 
         info.status shouldBe CertificateStatus.REVOKED
@@ -55,7 +55,7 @@ class ResponseUtilSpec : StringSpec({
             every { certStatus } returns null
         }
 
-        val info = createCertificateInfoFromOCSPResponse(certificate, response, "")
+        val info = createCertificateInfoFromOCSPResponse(certificate, response, "", CertificateType.PERSONAL)
             .shouldBeInstanceOf<Either.Right<CertificateInfo>>().value
 
         info.status shouldBe CertificateStatus.OK
