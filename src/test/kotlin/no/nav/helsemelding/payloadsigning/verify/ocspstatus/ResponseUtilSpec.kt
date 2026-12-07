@@ -6,6 +6,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.every
 import io.mockk.mockk
+import no.nav.helsemelding.payloadsigning.config
 import org.bouncycastle.cert.ocsp.RevokedStatus
 import org.bouncycastle.cert.ocsp.SingleResp
 import org.bouncycastle.cert.ocsp.UnknownStatus
@@ -15,6 +16,7 @@ import java.util.Date
 import javax.security.auth.x500.X500Principal
 
 class ResponseUtilSpec : StringSpec({
+    val seid2Oid = config().seid2OrganizationIdentifierOid
     val certificate = mockk<X509Certificate> {
         every { serialNumber } returns BigInteger.ONE
         every { notBefore } returns Date(0)
@@ -28,7 +30,7 @@ class ResponseUtilSpec : StringSpec({
             every { certStatus } returns UnknownStatus()
         }
 
-        val info = createCertificateInfoFromOCSPResponse(certificate, response, "", CertificateType.PERSONAL)
+        val info = createCertificateInfoFromOCSPResponse(certificate, response, "", CertificateType.PERSONAL, seid2Oid)
             .shouldBeInstanceOf<Either.Right<CertificateInfo>>().value
 
         info.status shouldBe CertificateStatus.UNKNOWN
@@ -43,7 +45,7 @@ class ResponseUtilSpec : StringSpec({
             every { certStatus } returns revokedStatus
         }
 
-        val info = createCertificateInfoFromOCSPResponse(certificate, response, "", CertificateType.PERSONAL)
+        val info = createCertificateInfoFromOCSPResponse(certificate, response, "", CertificateType.PERSONAL, seid2Oid)
             .shouldBeInstanceOf<Either.Right<CertificateInfo>>().value
 
         info.status shouldBe CertificateStatus.REVOKED
@@ -55,7 +57,7 @@ class ResponseUtilSpec : StringSpec({
             every { certStatus } returns null
         }
 
-        val info = createCertificateInfoFromOCSPResponse(certificate, response, "", CertificateType.PERSONAL)
+        val info = createCertificateInfoFromOCSPResponse(certificate, response, "", CertificateType.PERSONAL, seid2Oid)
             .shouldBeInstanceOf<Either.Right<CertificateInfo>>().value
 
         info.status shouldBe CertificateStatus.OK

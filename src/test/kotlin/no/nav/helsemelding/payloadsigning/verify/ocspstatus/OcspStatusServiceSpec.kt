@@ -16,6 +16,7 @@ import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
+import no.nav.helsemelding.payloadsigning.config
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import no.nav.helsemelding.payloadsigning.verify.testutils.testBusinessPolicies
 import org.bouncycastle.asn1.ASN1OctetString
@@ -34,7 +35,8 @@ import java.security.cert.X509Certificate
 import javax.security.auth.x500.X500Principal
 
 class OcspStatusServiceSpec : StringSpec({
-    fun serviceWith(client: HttpClient) = OcspStatusService(client, mockk(), emptyList(), testBusinessPolicies, trustStore = mockk())
+    fun serviceWith(client: HttpClient) =
+        OcspStatusService(client, mockk(), emptyList(), testBusinessPolicies, config().seid2OrganizationIdentifierOid, trustStore = mockk())
     val service = serviceWith(mockk())
 
     "invalid nonce stops before response signature validation" {

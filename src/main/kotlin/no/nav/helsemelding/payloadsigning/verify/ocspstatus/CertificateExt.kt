@@ -18,13 +18,15 @@ private val log = KotlinLogging.logger {}
 private val EXTRACT_ORGNO_PATTERN = Regex("""^(\d{9})$|^.*-\s*(\d{9})$""")
 
 private val DN_TYPES_IN_SEARCHORDER = arrayOf("ou", "serialnumber", "OID.2.5.4.97", "OID.2.5.4.5", "o")
-internal fun X509Certificate.getSEIDVersion(): Either<VerificationError, SEIDVersion> = either {
-    val seid2organizationIdentifierOID = "OID.2.5.4.97"
 
-    val issuer = certificateMetadata { issuerX500Principal.getName(X500Principal.RFC1779) }.bind()
+internal fun X509Certificate.getSEIDVersion(seid2OrganizationIdentifierOid: String): Either<VerificationError, SEIDVersion> = either {
+    val attribute = "organizationIdentifier"
+    val issuer = certificateMetadata {
+        issuerX500Principal.getName(X500Principal.RFC1779, mapOf(seid2OrganizationIdentifierOid.removePrefix("OID.") to attribute))
+    }.bind()
         .let { newLdapName(it).bind() }
 
-    issuer.rdns.firstOrNull { rdn -> rdn.type.equals(seid2organizationIdentifierOID) }?.let {
+    issuer.rdns.firstOrNull { rdn -> rdn.type == attribute }?.let {
         if (it.value.toString().startsWith("NTRNO", ignoreCase = true)) {
             return@either SEIDVersion.SEID20
         }

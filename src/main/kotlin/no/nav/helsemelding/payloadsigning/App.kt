@@ -47,7 +47,13 @@ fun main() = SuspendApp {
             )
 
             val helseIdTokenValidator = HelseIdTokenValidator()
-            val ocspStatusService = OcspStatusService(deps.verificationHttpClient, keyStoreManager, certificateAuthorities, businessPolicies)
+            val ocspStatusService = OcspStatusService(
+                deps.verificationHttpClient,
+                keyStoreManager,
+                certificateAuthorities,
+                businessPolicies,
+                config().seid2OrganizationIdentifierOid
+            )
             val verifySignatureService = VerifySignatureService(
                 certificateValidator,
                 ninResolver = NinResolver(helseIdTokenValidator, ocspStatusService),

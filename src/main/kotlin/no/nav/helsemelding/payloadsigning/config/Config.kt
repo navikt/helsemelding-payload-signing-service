@@ -4,17 +4,26 @@ import no.nav.helsemelding.payloadsigning.keystore.KeyStoreConfig
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateAuthority
 import kotlin.time.Duration
 
+internal val oidSyntax = Regex("""(?:[01]\.(?:[0-9]|[1-3][0-9])|2\.(?:0|[1-9][0-9]*))(?:\.(?:0|[1-9][0-9]*))*""")
+
 data class Config(
     val server: Server,
     val keyStore: List<KeyStoreConfig>,
     val signing: Signing,
     val azureAuth: AzureAuth,
     val trustStore: KeyStoreConfig,
+    val seid2OrganizationIdentifierOid: String,
     val businessCertificatePolicyOids: List<String>,
     val certificateAuthorities: List<CertificateAuthority>,
     val helseId: HelseId,
     val httpClient: HttpClientConfig
-)
+) {
+    init {
+        require(seid2OrganizationIdentifierOid.startsWith("OID.") && oidSyntax.matches(seid2OrganizationIdentifierOid.removePrefix("OID."))) {
+            "seid2OrganizationIdentifierOid must be an RFC 1779 attribute OID (for example, OID.2.5.4.97)"
+        }
+    }
+}
 
 data class Server(
     val port: Port,

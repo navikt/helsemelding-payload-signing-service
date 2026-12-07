@@ -195,7 +195,7 @@ fun withTestApplication(
 
         val helseIdTokenValidator = HelseIdTokenValidator()
         val businessPolicies = BusinessCertificatePolicies(config().businessCertificatePolicyOids)
-        val ocspStatusService = OcspStatusService(client, keyStoreManager, certificateAuthorities, businessPolicies)
+        val ocspStatusService = OcspStatusService(client, keyStoreManager, certificateAuthorities, businessPolicies, config().seid2OrganizationIdentifierOid)
         val verifySignatureService = VerifySignatureService(
             certificateValidator,
             ninResolver = NinResolver(helseIdTokenValidator, ocspStatusService),

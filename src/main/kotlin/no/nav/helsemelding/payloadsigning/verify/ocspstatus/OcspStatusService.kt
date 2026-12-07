@@ -44,6 +44,7 @@ class OcspStatusService(
     val signingKeyStoreManager: KeyStoreManager,
     private val certificateAuthorities: List<CertificateAuthority>,
     private val businessPolicies: BusinessCertificatePolicies,
+    private val seid2OrganizationIdentifierOid: String,
     private val trustStore: KeyStoreManager = KeyStoreManager(config().trustStore)
 ) {
     private val bcProvider = BouncyCastleProvider()
@@ -136,7 +137,7 @@ class OcspStatusService(
         val ssn = getSSN(basicResponse).bind()
         if (certificateType == CertificateType.PERSONAL) validateNin(ssn).bind()
         val singleResponse = certificateMetadata { basicResponse.responses[0] }.bind()
-        createCertificateInfoFromOCSPResponse(certificate, singleResponse, ssn, certificateType).bind()
+        createCertificateInfoFromOCSPResponse(certificate, singleResponse, ssn, certificateType, seid2OrganizationIdentifierOid).bind()
     }
 
     internal fun validateNin(nin: String): Either<VerificationError, Unit> = either {

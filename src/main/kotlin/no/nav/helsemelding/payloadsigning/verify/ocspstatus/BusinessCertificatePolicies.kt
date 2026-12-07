@@ -1,13 +1,12 @@
 package no.nav.helsemelding.payloadsigning.verify.ocspstatus
 
 import arrow.core.Either
+import no.nav.helsemelding.payloadsigning.config.oidSyntax
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import org.bouncycastle.asn1.x509.CertificatePolicies
 import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
 import java.security.cert.X509Certificate
-
-private val oidSyntax = Regex("""(?:[01]\.(?:[0-9]|[1-3][0-9])|2\.(?:0|[1-9][0-9]*))(?:\.(?:0|[1-9][0-9]*))*""")
 
 class BusinessCertificatePolicies(oids: List<String>) {
     private val identifiers = oids.toSet().onEach {

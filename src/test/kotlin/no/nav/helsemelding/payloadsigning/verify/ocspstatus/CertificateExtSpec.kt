@@ -34,6 +34,7 @@ import java.security.KeyPairGenerator
 import java.security.Security
 import java.security.cert.X509Certificate
 import java.util.Date
+import javax.security.auth.x500.X500Principal
 
 /**
  * These tests target the certificate-policy-based classification used to decide whether
@@ -45,6 +46,24 @@ class CertificateExtSpec : StringSpec({
 
     Security.addProvider(BouncyCastleProvider())
     fun X509Certificate.organizationNumber() = testBusinessPolicies.typeOf(this).flatMap { getOrganizationNumber(it) }
+
+    "SEID 2.0 requires an NTRNO value in the configured issuer attribute" {
+        val cert = mockk<X509Certificate> {
+            every { issuerX500Principal } returns X500Principal("OID.2.5.4.97=NTRNO-123456789,OU=other")
+        }
+        cert.getSEIDVersion(config().seid2OrganizationIdentifierOid) shouldBe Either.Right(SEIDVersion.SEID20)
+        cert.getSEIDVersion("OID.2.5.4.11") shouldBe Either.Right(SEIDVersion.SEID10)
+
+        every { cert.issuerX500Principal } returns X500Principal("OU=ntrno-123456789")
+        cert.getSEIDVersion(config().seid2OrganizationIdentifierOid) shouldBe Either.Right(SEIDVersion.SEID10)
+        cert.getSEIDVersion("OID.2.5.4.11") shouldBe Either.Right(SEIDVersion.SEID20)
+    }
+
+    "SEID configuration rejects malformed issuer attribute OIDs" {
+        listOf("2.5.4.97", "OID.1.40.3").forEach {
+            shouldThrow<IllegalArgumentException> { config().copy(seid2OrganizationIdentifierOid = it) }
+        }
+    }
 
     "only the test configuration treats the NavTest OID as a business policy" {
         val cert = certificateWithPolicy("O=Test Org", NAV_TEST_BUSINESS_POLICY_OID)
