@@ -113,7 +113,7 @@ abstract class PayloadTestBase(body: PayloadTestBase.() -> Unit) : StringSpec() 
             val keyStoreManager = KeyStoreManager(*config().keyStore.toTypedArray())
             val signingService = SigningService(keyStoreManager)
             val certificateValidator = CertificateValidator(crlChecker = crlChecker)
-            val ninResolver = NinResolver(ocspStatusService = OcspStatusService(client, keyStoreManager, caList = listOf(testCa)))
+            val ninResolver = NinResolver(ocspStatusService = OcspStatusService(client, keyStoreManager, certificateAuthorities = listOf(testCa)))
             val verifySignatureService = VerifySignatureService(certificateValidator, signatureValidator, ninResolver)
             val processingService = ProcessingService(signingService, verifySignatureService)
 

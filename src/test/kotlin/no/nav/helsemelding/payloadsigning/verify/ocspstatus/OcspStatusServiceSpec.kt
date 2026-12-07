@@ -33,7 +33,7 @@ import java.security.cert.X509Certificate
 import javax.security.auth.x500.X500Principal
 
 class OcspStatusServiceSpec : StringSpec({
-    val service = OcspStatusService(mockk(), mockk(), caList = emptyList(), trustStore = mockk())
+    val service = OcspStatusService(mockk(), mockk(), certificateAuthorities = emptyList(), trustStore = mockk())
 
     "invalid nonce stops before response signature validation" {
         val requestNonce = Extension(OCSPObjectIdentifiers.id_pkix_ocsp_nonce, false, DEROctetString(byteArrayOf(1)))
@@ -128,7 +128,7 @@ class OcspStatusServiceSpec : StringSpec({
         val cause = IOException("Disconnected")
         val client = failingClient(cause)
         try {
-            val transportService = spyk(OcspStatusService(client, mockk(), caList = emptyList(), trustStore = mockk()))
+            val transportService = spyk(OcspStatusService(client, mockk(), certificateAuthorities = emptyList(), trustStore = mockk()))
             val failure = transportService.postOCSPRequest("http://localhost/ocsp", byteArrayOf())
                 .shouldBeLeft()
                 .shouldBeInstanceOf<VerificationError.OcspUnavailable>()
@@ -142,7 +142,7 @@ class OcspStatusServiceSpec : StringSpec({
     "OCSP transport cancellation escapes the typed error channel" {
         val client = failingClient(CancellationException("Cancelled"))
         try {
-            val transportService = spyk(OcspStatusService(client, mockk(), caList = emptyList(), trustStore = mockk()))
+            val transportService = spyk(OcspStatusService(client, mockk(), certificateAuthorities = emptyList(), trustStore = mockk()))
             shouldThrow<CancellationException> {
                 transportService.postOCSPRequest("http://localhost/ocsp", byteArrayOf())
             }
@@ -155,7 +155,7 @@ class OcspStatusServiceSpec : StringSpec({
         val cause = IllegalStateException("Transport failed")
         val client = failingClient(cause)
         try {
-            val transportService = spyk(OcspStatusService(client, mockk(), caList = emptyList(), trustStore = mockk()))
+            val transportService = spyk(OcspStatusService(client, mockk(), certificateAuthorities = emptyList(), trustStore = mockk()))
             val failure = transportService.postOCSPRequest("http://localhost/ocsp", byteArrayOf())
                 .shouldBeLeft()
                 .shouldBeInstanceOf<VerificationError.OcspUnavailable>()

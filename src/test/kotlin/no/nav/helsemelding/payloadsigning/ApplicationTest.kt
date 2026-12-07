@@ -182,18 +182,18 @@ fun withTestApplication(
     testApplication {
         val keyStoreManager = KeyStoreManager(*config().keyStore.toTypedArray())
         val signingService = SigningService(keyStoreManager)
-        val caList = config().caList
+        val certificateAuthorities = config().certificateAuthorities
         val certificateValidator = CertificateValidator(
             crlChecker = CRLChecker(
                 crlRetriever = CRLRetriever(
                     httpClient = client,
-                    issuerList = caList.filter { it.crlUrl != null }.associate { it.dn to it.crlUrl!! }
+                    issuerList = certificateAuthorities.filter { it.crlUrl != null }.associate { it.dn to it.crlUrl!! }
                 )
             )
         )
 
         val helseIdTokenValidator = HelseIdTokenValidator()
-        val ocspStatusService = OcspStatusService(client, keyStoreManager, caList)
+        val ocspStatusService = OcspStatusService(client, keyStoreManager, certificateAuthorities)
         val verifySignatureService = VerifySignatureService(
             certificateValidator,
             ninResolver = NinResolver(helseIdTokenValidator, ocspStatusService)

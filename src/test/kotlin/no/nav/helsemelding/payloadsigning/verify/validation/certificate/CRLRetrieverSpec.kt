@@ -26,7 +26,7 @@ import java.security.cert.X509CRL
 
 class CRLRetrieverSpec : StringSpec({
 
-    val testCaListWithCrl = listOf(
+    val testCertificateAuthoritiesWithCrl = listOf(
         CertificateAuthority(
             dn = "CN=Buypass Class 3 Test4 CA G2 ST Business, O=Buypass AS, OID.2.5.4.97=NTRNO-983163327, C=NO",
             issuer = "BUYPASS",
@@ -60,7 +60,7 @@ class CRLRetrieverSpec : StringSpec({
     )
 
     "Updating all CRLs returns one entry per configured issuer" {
-        val crlUrlsByIssuer = testCaListWithCrl.associate { it.dn to it.crlUrl!! }
+        val crlUrlsByIssuer = testCertificateAuthoritiesWithCrl.associate { it.dn to it.crlUrl!! }
         val expectedIssuers = crlUrlsByIssuer.keys.map { X500Name(it) }
         expectedIssuers.shouldNotBeEmpty()
 

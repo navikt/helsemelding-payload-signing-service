@@ -141,7 +141,7 @@ Compare the partner certificate's **Issuer** with the test CA's **Owner** (subje
 | Concern | Where to look |
 |---|---|
 | Outgoing signing key | `KEYSTORE_FILE_SIGN`, `KEYSTORE_PWD` and `NAV_CERTIFICATE_ALIAS` in [application.conf](src/main/resources/application.conf). Deployed signing material comes from Kubernetes Secrets, not the test fixtures. |
-| Incoming certificate trust | `NAV_TRUSTSTORE_PATH` and `NAV_TRUSTSTORE_PASSWORD` select the verification truststore. At startup, [App.kt](src/main/kotlin/no/nav/helsemelding/payloadsigning/App.kt) supplies the CRL and OCSP services with issuer addresses from the same `caList` in [application.conf](src/main/resources/application.conf). |
+| Incoming certificate trust | `NAV_TRUSTSTORE_PATH` and `NAV_TRUSTSTORE_PASSWORD` select the verification truststore. At startup, [App.kt](src/main/kotlin/no/nav/helsemelding/payloadsigning/App.kt) supplies the CRL and OCSP services with issuer addresses from the same `certificateAuthorities` in [application.conf](src/main/resources/application.conf). |
 | HelseID | [Local](src/main/resources/application_local.conf) and [dev](src/main/resources/application_dev.conf) settings define OpenID discovery, fallback issuer and JWKS URLs, allowed clock skew, and the allowed gap between token issuance and message generation. |
 
 `GET /internal/status/helseid` checks whether HelseID signing keys can be retrieved: `200` means keys are reachable, `503` means the check failed. It does **not** verify a message or check CRL/OCSP availability. Application readiness and liveness are separate endpoints: `/internal/health/readiness` and `/internal/health/liveness`.

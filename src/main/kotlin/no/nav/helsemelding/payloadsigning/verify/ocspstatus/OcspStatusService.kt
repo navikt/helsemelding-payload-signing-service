@@ -42,7 +42,7 @@ private val log = KotlinLogging.logger {}
 class OcspStatusService(
     val httpClient: HttpClient,
     val signingKeyStoreManager: KeyStoreManager,
-    private val caList: List<CertificateAuthority>,
+    private val certificateAuthorities: List<CertificateAuthority>,
     private val trustStore: KeyStoreManager = KeyStoreManager(config().trustStore)
 ) {
     private val bcProvider = BouncyCastleProvider()
@@ -120,9 +120,9 @@ class OcspStatusService(
         val ocspResponderCertificate = getOcspResponderCertificate(certificateIssuer).bind()
         val request = createOCSPRequest(certificate, ocspResponderCertificate).bind()
         val responderName = certificateMetadata { ocspResponderCertificate.subjectX500Principal.name }.bind()
-        log.debug { "Checking CAlist for: $responderName" }
+        log.debug { "Checking certificateAuthorities for: $responderName" }
         val ocspUrl = certificateMetadata {
-            caList.firstOrNull {
+            certificateAuthorities.firstOrNull {
                 log.debug { "Checking: ${it.dn}" }
                 X500Name(it.dn) == X500Name(responderName)
             }?.ocspUrl
