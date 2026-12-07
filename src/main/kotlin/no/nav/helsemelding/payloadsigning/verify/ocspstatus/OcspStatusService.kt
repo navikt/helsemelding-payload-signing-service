@@ -13,8 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import no.nav.helsemelding.payloadsigning.config
 import no.nav.helsemelding.payloadsigning.keystore.KeyStoreManager
-import no.nav.helsemelding.payloadsigning.keystore.trustStoreConfig
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
+import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateAuthority
 import org.bouncycastle.asn1.ocsp.OCSPObjectIdentifiers
 import org.bouncycastle.asn1.ocsp.OCSPResponseStatus
 import org.bouncycastle.asn1.x500.X500Name
@@ -42,7 +42,8 @@ private val log = KotlinLogging.logger {}
 class OcspStatusService(
     val httpClient: HttpClient,
     val signingKeyStoreManager: KeyStoreManager,
-    private val trustStore: KeyStoreManager = KeyStoreManager(trustStoreConfig())
+    private val caList: List<CertificateAuthority>,
+    private val trustStore: KeyStoreManager = KeyStoreManager(config().trustStore)
 ) {
     private val bcProvider = BouncyCastleProvider()
 
@@ -121,7 +122,7 @@ class OcspStatusService(
         val responderName = certificateMetadata { ocspResponderCertificate.subjectX500Principal.name }.bind()
         log.debug { "Checking CAlist for: $responderName" }
         val ocspUrl = certificateMetadata {
-            config().caList.firstOrNull {
+            caList.firstOrNull {
                 log.debug { "Checking: ${it.dn}" }
                 X500Name(it.dn) == X500Name(responderName)
             }?.ocspUrl

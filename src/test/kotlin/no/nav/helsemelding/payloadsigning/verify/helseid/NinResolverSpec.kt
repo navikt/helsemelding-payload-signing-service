@@ -54,14 +54,14 @@ class NinResolverSpec : StringSpec({
     "validate with OK helseID token" {
         val myId = "01010000110"
         val validToken = buildToken(myId, listOf(validAudience), listOf(validScope))
-        val resolver = NinResolver(tokenValidator = validator)
+        val resolver = NinResolver(validator, mockk())
 
         resolver.resolve(Base64.getEncoder().encodeToString(validToken.toByteArray()), Instant.now()) shouldBe Either.Right(myId)
     }
 
     "validate with failing helseID token" {
         val token = buildToken("whateverId", listOf("whatever_audience"), listOf(validScope))
-        val resolver = NinResolver(tokenValidator = validator)
+        val resolver = NinResolver(validator, mockk())
 
         resolver.resolve(Base64.getEncoder().encodeToString(token.toByteArray()), Instant.now())
             .shouldBeLeft(VerificationError.HelseId("Token does not contain required audience"))
@@ -78,7 +78,7 @@ class NinResolverSpec : StringSpec({
         try {
             TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
 
-            val resolver = NinResolver(tokenValidator = validator)
+            val resolver = NinResolver(validator, mockk())
             val actualInstant = method.invoke(resolver, zonelessDate) as Either<VerificationError, Instant>
 
             actualInstant.shouldBeRight(expectedInstant)

@@ -16,7 +16,7 @@ import no.nav.helsemelding.payloadsigning.verify.validation.certificate.Certific
 class VerifySignatureService(
     private val certificateValidator: CertificateValidator,
     private val signatureValidator: SignatureValidator = SignatureValidator(),
-    private val ninResolver: NinResolver = NinResolver()
+    private val ninResolver: NinResolver
 ) {
 
     suspend fun validateReadablePayload(request: PayloadRequest): Either<VerificationError, Payload> = either {

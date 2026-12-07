@@ -4,12 +4,9 @@ import arrow.core.Either
 import arrow.core.raise.either
 import arrow.core.raise.ensureNotNull
 import io.github.oshai.kotlinlogging.KotlinLogging
-import no.nav.helsemelding.payloadsigning.config
-import no.nav.helsemelding.payloadsigning.keystore.KeyStoreManager
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import no.nav.helsemelding.payloadsigning.verify.helseid.util.msgHeadNamespaceContext
 import no.nav.helsemelding.payloadsigning.verify.ocspstatus.OcspStatusService
-import no.nav.helsemelding.payloadsigning.verify.util.HttpClientUtil
 import org.w3c.dom.Document
 import java.security.cert.X509Certificate
 import java.time.Instant
@@ -21,10 +18,7 @@ private val log = KotlinLogging.logger {}
 
 class NinResolver(
     private val tokenValidator: HelseIdTokenValidator = HelseIdTokenValidator(),
-    private val ocspStatusService: OcspStatusService = OcspStatusService(
-        HttpClientUtil.client,
-        KeyStoreManager(*config().signering.toTypedArray())
-    )
+    private val ocspStatusService: OcspStatusService
 ) {
     fun resolve(token: String, messageGenerationDate: Instant): Either<VerificationError, String?> {
         return tokenValidator.getValidatedNin(token, messageGenerationDate)

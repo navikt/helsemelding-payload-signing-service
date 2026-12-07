@@ -9,9 +9,10 @@ data class Config(
     val keyStore: List<KeyStoreConfig>,
     val signing: Signing,
     val azureAuth: AzureAuth,
+    val trustStore: KeyStoreConfig,
     val caList: List<CertificateAuthority>,
     val helseId: HelseId,
-    val signering: List<KeyStoreConfig>
+    val httpClient: HttpClientConfig
 )
 
 data class Server(
@@ -52,6 +53,13 @@ data class AzureAuth(
     @JvmInline
     value class AcceptedAudience(val value: String)
 }
+
+data class HttpClientConfig(
+    val maxConnectionsCount: Int,
+    val connectionTimeout: Duration,
+    val requestTimeout: Duration,
+    val socketTimeout: Duration
+)
 
 data class HelseId(
     val nhnUrl: String,

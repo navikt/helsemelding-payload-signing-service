@@ -3,8 +3,8 @@ package no.nav.helsemelding.payloadsigning.verify.validation.certificate
 import arrow.core.Either
 import arrow.core.raise.either
 import arrow.core.raise.ensure
+import no.nav.helsemelding.payloadsigning.config
 import no.nav.helsemelding.payloadsigning.keystore.KeyStoreManager
-import no.nav.helsemelding.payloadsigning.keystore.trustStoreConfig
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import no.nav.helsemelding.payloadsigning.verify.util.isSelfSigned
 import org.bouncycastle.asn1.x509.CRLDistPoint
@@ -28,7 +28,7 @@ import java.util.Date
 
 class CertificateValidator(
     private val crlChecker: CRLChecker,
-    trustStore: KeyStoreManager = KeyStoreManager(trustStoreConfig()),
+    trustStore: KeyStoreManager = KeyStoreManager(config().trustStore),
     private val provider: Provider = BouncyCastleProvider()
 ) {
     private val logger = LoggerFactory.getLogger(CertificateValidator::class.java)

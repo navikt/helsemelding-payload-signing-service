@@ -14,30 +14,28 @@ import io.ktor.http.ContentType.Application.Json
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
-import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.authenticate
 import io.ktor.server.config.MapApplicationConfig
 import io.ktor.server.testing.testApplication
 import io.micrometer.prometheus.PrometheusConfig
 import io.micrometer.prometheus.PrometheusMeterRegistry
 import io.mockk.mockk
-import no.nav.helsemelding.payloadsigning.auth.AuthConfig
 import no.nav.helsemelding.payloadsigning.keystore.KeyStoreManager
 import no.nav.helsemelding.payloadsigning.model.Direction
 import no.nav.helsemelding.payloadsigning.model.PayloadRequest
 import no.nav.helsemelding.payloadsigning.model.PayloadResponse
+import no.nav.helsemelding.payloadsigning.plugin.configureAuthentication
 import no.nav.helsemelding.payloadsigning.plugin.externalRoutes
 import no.nav.helsemelding.payloadsigning.service.ProcessingService
 import no.nav.helsemelding.payloadsigning.service.SigningService
 import no.nav.helsemelding.payloadsigning.service.VerifySignatureService
 import no.nav.helsemelding.payloadsigning.verify.helseid.HelseIdTokenValidator
 import no.nav.helsemelding.payloadsigning.verify.helseid.NinResolver
-import no.nav.helsemelding.payloadsigning.verify.util.HttpClientUtil
+import no.nav.helsemelding.payloadsigning.verify.ocspstatus.OcspStatusService
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLChecker
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLRetriever
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateValidator
 import no.nav.security.mock.oauth2.MockOAuth2Server
-import no.nav.security.token.support.v3.tokenValidationSupport
 import org.w3c.dom.Document
 import java.io.InputStream
 import javax.xml.parsers.DocumentBuilderFactory
@@ -159,9 +157,7 @@ fun withExternalRoutes(
     testApplication {
         install(io.ktor.server.plugins.contentnegotiation.ContentNegotiation) { json() }
         if (useAuthentication) {
-            install(Authentication) {
-                tokenValidationSupport(config().azureAuth.issuer.value, AuthConfig.getTokenSupportConfig())
-            }
+            application { configureAuthentication() }
         }
         routing {
             if (useAuthentication) {
@@ -186,19 +182,21 @@ fun withTestApplication(
     testApplication {
         val keyStoreManager = KeyStoreManager(*config().keyStore.toTypedArray())
         val signingService = SigningService(keyStoreManager)
+        val caList = config().caList
         val certificateValidator = CertificateValidator(
             crlChecker = CRLChecker(
                 crlRetriever = CRLRetriever(
-                    httpClient = HttpClientUtil.client,
-                    issuerList = config().caList.filter { it.crlUrl != null }.associate { it.dn to it.crlUrl!! }
+                    httpClient = client,
+                    issuerList = caList.filter { it.crlUrl != null }.associate { it.dn to it.crlUrl!! }
                 )
             )
         )
 
         val helseIdTokenValidator = HelseIdTokenValidator()
+        val ocspStatusService = OcspStatusService(client, keyStoreManager, caList)
         val verifySignatureService = VerifySignatureService(
             certificateValidator,
-            ninResolver = NinResolver(helseIdTokenValidator)
+            ninResolver = NinResolver(helseIdTokenValidator, ocspStatusService)
         )
         val processingService = ProcessingService(signingService, verifySignatureService)
 

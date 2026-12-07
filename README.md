@@ -64,6 +64,8 @@ flowchart LR
 
 For the personal ID, start with [Flow 1: HelseID](#flow-1-does-helseid-identify-the-signer). Continue to [Flow 2: OCSP](#flow-2-can-the-certificate-issuer-supply-the-id) only if the message has no token or an accepted token has no personal ID.
 
+The service connects directly to HelseID and the configured CRL and OCSP endpoints. When changing a host or port in dev, update the [NAIS outbound rules](.nais/payload-signing-service-dev.yaml) too.
+
 ### Flow 1: Does HelseID identify the signer?
 
 A HelseID token is a signed statement that may contain the signer's personal ID. The service checks the token's issuer, intended use and timing against the time the XML message was generated. If the accepted token supplies an ID, the service returns it in `processedPayload.signedByPid`. No OCSP lookup is needed.
@@ -110,7 +112,7 @@ flowchart LR
 
 ## Understanding the test setup
 
-The [test setup](src/test/kotlin/no/nav/helsemelding/payloadsigning/verify/testutils/TestUtils.kt) selects two checked-in PKCS#12 (`.p12`) stores. The [test harness](src/test/kotlin/no/nav/helsemelding/payloadsigning/verify/testutils/PayloadTestBase.kt) signs a sample XML document with the test partner's key. The integration test exercises the XML signature and certificate chain checks; OAuth uses a local mock server, the CRL check is stubbed, and the OCSP reply is signed locally. The NAV test CA stands in for a real issuer.
+The [test harness](src/test/kotlin/no/nav/helsemelding/payloadsigning/verify/testutils/PayloadTestBase.kt) uses two checked-in PKCS#12 (`.p12`) stores and signs a sample XML document with the test partner's key. Only the harness configures an OCSP URL for the NAV test CA. It exercises the real issuer lookup but intercepts the request and signs the reply locally; no OCSP server is needed. The XML signature and certificate chain checks are real, OAuth uses a local mock server, and the CRL check is stubbed.
 
 | Fixture | What to look for |
 |---|---|
@@ -139,7 +141,7 @@ Compare the partner certificate's **Issuer** with the test CA's **Owner** (subje
 | Concern | Where to look |
 |---|---|
 | Outgoing signing key | `KEYSTORE_FILE_SIGN`, `KEYSTORE_PWD` and `NAV_CERTIFICATE_ALIAS` in [application.conf](src/main/resources/application.conf). Deployed signing material comes from Kubernetes Secrets, not the test fixtures. |
-| Incoming certificate trust | `TRUSTSTORE_PATH` and `TRUSTSTORE_PWD` select the [verification truststore](src/main/kotlin/no/nav/helsemelding/payloadsigning/keystore/KeyStoreConfig.kt). The [local](src/main/resources/ca_list_local.conf) and [dev](src/main/resources/ca_list_dev.conf) CA lists map issuer names to CRL and OCSP addresses. |
+| Incoming certificate trust | `NAV_TRUSTSTORE_PATH` and `NAV_TRUSTSTORE_PASSWORD` select the verification truststore. At startup, [App.kt](src/main/kotlin/no/nav/helsemelding/payloadsigning/App.kt) supplies the CRL and OCSP services with issuer addresses from the same `caList` in [application.conf](src/main/resources/application.conf). |
 | HelseID | [Local](src/main/resources/application_local.conf) and [dev](src/main/resources/application_dev.conf) settings define OpenID discovery, fallback issuer and JWKS URLs, allowed clock skew, and the allowed gap between token issuance and message generation. |
 
 `GET /internal/status/helseid` checks whether HelseID signing keys can be retrieved: `200` means keys are reachable, `503` means the check failed. It does **not** verify a message or check CRL/OCSP availability. Application readiness and liveness are separate endpoints: `/internal/health/readiness` and `/internal/health/liveness`.

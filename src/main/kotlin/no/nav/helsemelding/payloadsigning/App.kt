@@ -20,7 +20,7 @@ import no.nav.helsemelding.payloadsigning.service.SigningService
 import no.nav.helsemelding.payloadsigning.service.VerifySignatureService
 import no.nav.helsemelding.payloadsigning.verify.helseid.HelseIdTokenValidator
 import no.nav.helsemelding.payloadsigning.verify.helseid.NinResolver
-import no.nav.helsemelding.payloadsigning.verify.util.HttpClientUtil
+import no.nav.helsemelding.payloadsigning.verify.ocspstatus.OcspStatusService
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLChecker
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLRetriever
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateValidator
@@ -34,19 +34,21 @@ fun main() = SuspendApp {
 
             val keyStoreManager = KeyStoreManager(*config().keyStore.toTypedArray())
             val signingService = SigningService(keyStoreManager)
+            val caList = config().caList
             val certificateValidator = CertificateValidator(
                 crlChecker = CRLChecker(
                     crlRetriever = CRLRetriever(
-                        httpClient = HttpClientUtil.client,
-                        issuerList = config().caList.filter { it.crlUrl != null }.associate { it.dn to it.crlUrl!! }
+                        httpClient = deps.verificationHttpClient,
+                        issuerList = caList.filter { it.crlUrl != null }.associate { it.dn to it.crlUrl!! }
                     )
                 )
             )
 
             val helseIdTokenValidator = HelseIdTokenValidator()
+            val ocspStatusService = OcspStatusService(deps.verificationHttpClient, keyStoreManager, caList)
             val verifySignatureService = VerifySignatureService(
                 certificateValidator,
-                ninResolver = NinResolver(helseIdTokenValidator)
+                ninResolver = NinResolver(helseIdTokenValidator, ocspStatusService)
             )
             val processingService = ProcessingService(signingService, verifySignatureService)
 

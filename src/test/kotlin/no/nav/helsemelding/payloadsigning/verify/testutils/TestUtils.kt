@@ -10,14 +10,6 @@ import javax.xml.transform.TransformerFactory
 import javax.xml.transform.dom.DOMSource
 import javax.xml.transform.stream.StreamResult
 
-const val DEFAULT_KEY_STORE = "keystore/test_keystore2026.p12"
-
-internal fun setupEnv() {
-    System.setProperty("KEYSTORE_FILE_DEKRYPT", "src/test/resources/$DEFAULT_KEY_STORE")
-    System.setProperty("KEYSTORE_FILE_SIGN", "src/test/resources/$DEFAULT_KEY_STORE")
-    System.setProperty("TRUSTSTORE_PATH", "keystore/test_truststore2026.p12")
-}
-
 internal fun Document.asByteArray(): ByteArray {
     return ByteArrayOutputStream().use {
         TransformerFactory.newInstance().newTransformer()

@@ -6,8 +6,8 @@ import arrow.core.raise.ensure
 import arrow.core.raise.ensureNotNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import no.nav.helsemelding.payloadsigning.config
 import no.nav.helsemelding.payloadsigning.keystore.KeyStoreManager
-import no.nav.helsemelding.payloadsigning.keystore.trustStoreConfig
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.jce.provider.BouncyCastleProvider
@@ -23,7 +23,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 class CRLChecker(
     private val crlRetriever: CRLRetriever,
-    trustStore: KeyStoreManager = KeyStoreManager(trustStoreConfig()),
+    trustStore: KeyStoreManager = KeyStoreManager(config().trustStore),
     private val provider: Provider = BouncyCastleProvider()
 ) {
     private val log = LoggerFactory.getLogger(CRLChecker::class.java)

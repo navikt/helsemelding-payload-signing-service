@@ -29,11 +29,13 @@ import no.nav.helsemelding.payloadsigning.service.ProcessingService
 import no.nav.helsemelding.payloadsigning.service.SigningService
 import no.nav.helsemelding.payloadsigning.service.VerifySignatureService
 import no.nav.helsemelding.payloadsigning.verify.crypto.SignatureValidator
+import no.nav.helsemelding.payloadsigning.verify.helseid.NinResolver
 import no.nav.helsemelding.payloadsigning.verify.model.model.Payload
 import no.nav.helsemelding.payloadsigning.verify.ocspstatus.OcspStatusService
 import no.nav.helsemelding.payloadsigning.verify.ocspstatus.ssnPolicyID
 import no.nav.helsemelding.payloadsigning.verify.util.createDocument
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLChecker
+import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateAuthority
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateValidator
 import no.nav.security.mock.oauth2.MockOAuth2Server
 import org.bouncycastle.asn1.ASN1Encodable
@@ -57,13 +59,17 @@ import java.security.cert.X509Certificate
 import java.time.Instant
 import java.util.Date
 
-val testKeystore = KeyStoreManager(*config().signering.toTypedArray())
-val scope = "api://dev-gcp.helsemelding.payload-signing-service/.default"
+val testKeystore = KeyStoreManager(*config().keyStore.toTypedArray())
+val scope = config().azureAuth.appScope.value
 const val AZURE_AD_AUTH = "AZURE_AD"
 
 abstract class PayloadTestBase(body: PayloadTestBase.() -> Unit) : StringSpec() {
 
     internal val mockOAuth2Server = MockOAuth2Server()
+    private val testCa = CertificateAuthority(
+        dn = testKeystore.getCertificate("navtest-ca").subjectX500Principal.name,
+        ocspUrl = "http://localhost:8080/ocsp"
+    )
 
     init {
         beforeSpec {
@@ -102,14 +108,13 @@ abstract class PayloadTestBase(body: PayloadTestBase.() -> Unit) : StringSpec() 
         testBlock: suspend ApplicationTestBuilder.() -> T
     ) =
         testApplication {
-            setupEnv()
-
             configureOcspStatusService()
 
             val keyStoreManager = KeyStoreManager(*config().keyStore.toTypedArray())
             val signingService = SigningService(keyStoreManager)
             val certificateValidator = CertificateValidator(crlChecker = crlChecker)
-            val verifySignatureService = VerifySignatureService(certificateValidator, signatureValidator = signatureValidator)
+            val ninResolver = NinResolver(ocspStatusService = OcspStatusService(client, keyStoreManager, caList = listOf(testCa)))
+            val verifySignatureService = VerifySignatureService(certificateValidator, signatureValidator, ninResolver)
             val processingService = ProcessingService(signingService, verifySignatureService)
 
             val meterRegistry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
@@ -161,7 +166,7 @@ abstract class PayloadTestBase(body: PayloadTestBase.() -> Unit) : StringSpec() 
         mockkConstructor(OcspStatusService::class, recordPrivateCalls = true, localToThread = false)
         val ocspRequestCaptureSlot = slot<ByteArray>()
         coEvery {
-            anyConstructed<OcspStatusService>().postOCSPRequest(any(String::class), capture(ocspRequestCaptureSlot))
+            anyConstructed<OcspStatusService>().postOCSPRequest(testCa.ocspUrl, capture(ocspRequestCaptureSlot))
         } coAnswers {
             OCSPRespBuilder().build(
                 OCSPRespBuilder.SUCCESSFUL,

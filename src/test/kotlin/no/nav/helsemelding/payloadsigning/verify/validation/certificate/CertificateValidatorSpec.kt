@@ -33,7 +33,6 @@ class CertificateValidatorSpec : StringSpec({
         coEvery {
             crlChecker.getCRLRevocationInfo(any(), any())
         } returns Unit.right()
-        System.setProperty("TRUSTSTORE_PATH", "truststore.p12")
         CertificateValidator(crlChecker)
     }
 

@@ -18,8 +18,8 @@ import io.mockk.coEvery
 import io.mockk.mockk
 import io.mockk.spyk
 import kotlinx.coroutines.CancellationException
+import no.nav.helsemelding.payloadsigning.createVerificationHttpClient
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
-import no.nav.helsemelding.payloadsigning.verify.util.HttpClientUtil
 import org.bouncycastle.asn1.x500.X500Name
 import java.security.cert.CRLException
 import java.security.cert.X509CRL
@@ -64,7 +64,7 @@ class CRLRetrieverSpec : StringSpec({
         val expectedIssuers = crlUrlsByIssuer.keys.map { X500Name(it) }
         expectedIssuers.shouldNotBeEmpty()
 
-        val crls = CRLRetriever(HttpClientUtil.client, crlUrlsByIssuer).updateAllCRLs()
+        val crls = createVerificationHttpClient().use { CRLRetriever(it, crlUrlsByIssuer).updateAllCRLs() }
 
         crls.map { it.x500Name } shouldContainExactlyInAnyOrder expectedIssuers
     }

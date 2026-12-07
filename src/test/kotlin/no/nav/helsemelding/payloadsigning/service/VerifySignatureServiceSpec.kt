@@ -19,7 +19,6 @@ import no.nav.helsemelding.payloadsigning.verify.helseid.NinResolver
 import no.nav.helsemelding.payloadsigning.verify.model.model.Payload
 import no.nav.helsemelding.payloadsigning.verify.testutils.PayloadTestBase
 import no.nav.helsemelding.payloadsigning.verify.testutils.asByteArray
-import no.nav.helsemelding.payloadsigning.verify.testutils.setupEnv
 import no.nav.helsemelding.payloadsigning.verify.util.createDocument
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLChecker
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateValidator
@@ -40,7 +39,6 @@ class VerifySignatureServiceSpec : PayloadTestBase({
     afterSpec { mockOAuth2Server.shutdown() }
 
     "validateReadablePayload leaves signedByOrg null when the signing certificate has no org number and leaves signedByPid null" {
-        setupEnv()
         val ninResolver = mockk<NinResolver>()
         coEvery { ninResolver.resolve(any<Document>(), any()) } returns Either.Right(null)
         val payload: Payload = Fixtures.validCopaymentRequest()
@@ -57,7 +55,6 @@ class VerifySignatureServiceSpec : PayloadTestBase({
     }
 
     "validateReadablePayload populates signedByPid via ninResolver when the OCSP check is enabled and leaves signedByOrg null" {
-        setupEnv()
         val expectedPid = "01010112345"
         val ninResolver = mockk<NinResolver>()
         coEvery { ninResolver.resolve(any<Document>(), any()) } returns expectedPid.right()
@@ -76,7 +73,6 @@ class VerifySignatureServiceSpec : PayloadTestBase({
     }
 
     "validateReadablePayload leaves both signedByPid and signedByOrg null when null nin is resolved" {
-        setupEnv()
         val ninResolver = mockk<NinResolver>()
         coEvery { ninResolver.resolve(any<Document>(), any()) } returns null.right()
         val processor = buildProcessor(ninResolver)
@@ -89,12 +85,12 @@ class VerifySignatureServiceSpec : PayloadTestBase({
     }
 
     "validateReadablePayload propagates technical CRL fetch failures instead of converting them into a PayloadException" {
-        setupEnv()
         val crlChecker = mockk<CRLChecker>()
         val failure = VerificationError.Crl("CRL endpoint unreachable")
         coEvery { crlChecker.getCRLRevocationInfo(any(), any()) } returns Either.Left(failure)
         val verifySignatureService = VerifySignatureService(
-            CertificateValidator(crlChecker = crlChecker)
+            CertificateValidator(crlChecker = crlChecker),
+            ninResolver = mockk()
         )
         val payload: Payload = Fixtures.validCopaymentRequest()
         val request = baseRequest(bytes = payload.bytes!!)
@@ -105,13 +101,13 @@ class VerifySignatureServiceSpec : PayloadTestBase({
     }
 
     "validateReadablePayload registers SIGNATURE_CHECK_FAILED with certificate when the XML signature is invalid" {
-        setupEnv()
         val signatureValidator = mockk<SignatureValidator>()
         val failure = VerificationError.Signature("Invalid Signature!")
         every { signatureValidator.validate(any()) } returns Either.Left(failure)
         val verifySignatureService = VerifySignatureService(
             certificateValidator = mockk<CertificateValidator>(),
-            signatureValidator = signatureValidator
+            signatureValidator = signatureValidator,
+            ninResolver = mockk()
         )
         val payload: Payload = Fixtures.validCopaymentRequest()
         val request = baseRequest(bytes = payload.bytes!!)
@@ -122,8 +118,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
     }
 
     "validateReadablePayload registers SIGNATURE_CHECK_FAILED without certificate when the signature element is missing" {
-        setupEnv()
-        val verifySignatureService = VerifySignatureService(mockk<CertificateValidator>())
+        val verifySignatureService = VerifySignatureService(mockk<CertificateValidator>(), ninResolver = mockk())
         val payload: Payload = Fixtures.validCopaymentRequest().copy(bytes = "<unsigned/>".toByteArray())
         val request = baseRequest(bytes = payload.bytes!!)
 
@@ -133,12 +128,11 @@ class VerifySignatureServiceSpec : PayloadTestBase({
     }
 
     "validateReadablePayload registers SIGNATURE_CHECK_FAILED and Certificate error with serial number when certificate validation fails" {
-        setupEnv()
         val certificateValidator = mockk<CertificateValidator>()
         coEvery { certificateValidator.validateCertificate(any()) } returns Either.Left(
             VerificationError.Certificate("Certificate has expired")
         )
-        val verifySignatureService = VerifySignatureService(certificateValidator)
+        val verifySignatureService = VerifySignatureService(certificateValidator, ninResolver = mockk())
         val payload: Payload = Fixtures.validCopaymentRequest()
         val request = baseRequest(bytes = payload.bytes!!)
         val certificate = Fixtures.signingCertificate()
@@ -151,11 +145,10 @@ class VerifySignatureServiceSpec : PayloadTestBase({
     }
 
     "validateReadablePayload registers SIGNATURE_CHECK_FAILED without certificate when the signature has no readable certificate" {
-        setupEnv()
         val signatureValidator = mockk<SignatureValidator>()
         val certificateValidator = mockk<CertificateValidator>()
         val verifySignatureService =
-            VerifySignatureService(certificateValidator, signatureValidator = signatureValidator)
+            VerifySignatureService(certificateValidator, signatureValidator, ninResolver = mockk())
         val document = createDocument(Fixtures.validCopaymentRequest().bytes!!.inputStream())
         val keyInfo = document.getElementsByTagNameNS(Constants.SignatureSpecNS, Constants._TAG_KEYINFO).item(0)
         keyInfo.parentNode.removeChild(keyInfo)
