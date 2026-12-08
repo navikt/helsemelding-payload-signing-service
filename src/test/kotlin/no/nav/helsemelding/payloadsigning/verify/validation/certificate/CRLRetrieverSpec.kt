@@ -8,6 +8,7 @@ import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpSend
 import io.ktor.client.plugins.plugin
 import io.ktor.server.response.respondText
@@ -18,7 +19,6 @@ import io.mockk.coEvery
 import io.mockk.mockk
 import io.mockk.spyk
 import kotlinx.coroutines.CancellationException
-import no.nav.helsemelding.payloadsigning.createVerificationHttpClient
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import org.bouncycastle.asn1.x500.X500Name
 import java.security.cert.CRLException
@@ -64,7 +64,7 @@ class CRLRetrieverSpec : StringSpec({
         val expectedIssuers = crlUrlsByIssuer.keys.map { X500Name(it) }
         expectedIssuers.shouldNotBeEmpty()
 
-        val crls = createVerificationHttpClient().use { CRLRetriever(it, crlUrlsByIssuer).updateAllCRLs() }
+        val crls = HttpClient().use { CRLRetriever(it, crlUrlsByIssuer).updateAllCRLs() }
 
         crls.map { it.x500Name } shouldContainExactlyInAnyOrder expectedIssuers
     }

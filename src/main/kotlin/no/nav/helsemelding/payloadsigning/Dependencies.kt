@@ -7,8 +7,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.engine.cio.CIOEngineConfig
-import io.ktor.client.plugins.HttpRequestRetry
-import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import io.micrometer.prometheus.PrometheusConfig.DEFAULT
@@ -22,19 +20,6 @@ data class Dependencies(
     val meterRegistry: PrometheusMeterRegistry,
     val verificationHttpClient: HttpClient
 )
-
-internal fun createVerificationHttpClient(): HttpClient = HttpClient(CIO) {
-    expectSuccess = true
-    install(HttpRequestRetry) {
-        retryOnServerErrors(maxRetries = 1)
-        exponentialDelay()
-    }
-    install(HttpTimeout) {
-        connectTimeoutMillis = 5_000
-        socketTimeoutMillis = 20_000
-        requestTimeoutMillis = 30_000
-    }
-}
 
 // TODO: Rename
 internal fun httpTokenClient(config: HttpClientConfig): HttpClient =
