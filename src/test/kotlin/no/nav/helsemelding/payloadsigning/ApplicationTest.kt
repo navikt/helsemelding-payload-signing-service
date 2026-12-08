@@ -181,7 +181,7 @@ fun withTestApplication(
     block: suspend (HttpClient) -> Unit
 ) {
     testApplication {
-        val keyStoreManager = KeyStoreManager(*config().keyStore.toTypedArray())
+        val keyStoreManager = KeyStoreManager(*config().keyStoreConfigs.toTypedArray())
         val signingService = SigningService(keyStoreManager)
         val certificateAuthorities = config().certificateAuthorities
         val certificateValidator = CertificateValidator(

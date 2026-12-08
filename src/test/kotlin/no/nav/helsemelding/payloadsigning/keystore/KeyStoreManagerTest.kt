@@ -48,7 +48,7 @@ class KeyStoreManagerTest : StringSpec({
     }
 
     "getCertificate should return a certificate from the keystore" {
-        val keyStoreManager = KeyStoreManager(*config().keyStore.toTypedArray())
+        val keyStoreManager = KeyStoreManager(*config().keyStoreConfigs.toTypedArray())
 
         val certificate = keyStoreManager.getCertificate(CERTIFICATE_ALIAS)
         val encodedCertificate = Base64.getEncoder().encodeToString(certificate.encoded)
@@ -57,7 +57,7 @@ class KeyStoreManagerTest : StringSpec({
     }
 
     "getPrivateKey should return a matching private key from the keystore" {
-        val keyStoreManager = KeyStoreManager(*config().keyStore.toTypedArray())
+        val keyStoreManager = KeyStoreManager(*config().keyStoreConfigs.toTypedArray())
         val validCertificate = parseCertificate(VALID_CERTIFICATE)
 
         val privateKey = keyStoreManager.getPrivateKey(validCertificate.serialNumber)

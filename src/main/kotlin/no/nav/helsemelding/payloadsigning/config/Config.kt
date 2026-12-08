@@ -6,7 +6,7 @@ import kotlin.time.Duration
 
 data class Config(
     val server: Server,
-    val keyStore: List<KeyStoreConfig>,
+    val keyStoreConfigs: List<KeyStoreConfig>,
     val signing: Signing,
     val azureAuth: AzureAuth,
     val trustStore: KeyStoreConfig,

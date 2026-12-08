@@ -59,7 +59,7 @@ import java.security.cert.X509Certificate
 import java.time.Instant
 import java.util.Date
 
-val testKeystore = KeyStoreManager(*config().keyStore.toTypedArray())
+val testKeystore = KeyStoreManager(*config().keyStoreConfigs.toTypedArray())
 val scope = config().azureAuth.appScope.value
 const val AZURE_AD_AUTH = "AZURE_AD"
 
@@ -110,7 +110,7 @@ abstract class PayloadTestBase(body: PayloadTestBase.() -> Unit) : StringSpec() 
         testApplication {
             configureOcspStatusService()
 
-            val keyStoreManager = KeyStoreManager(*config().keyStore.toTypedArray())
+            val keyStoreManager = KeyStoreManager(*config().keyStoreConfigs.toTypedArray())
             val signingService = SigningService(keyStoreManager)
             val certificateValidator = CertificateValidator(crlChecker = crlChecker)
             val metadataReader = testMetadataReader()

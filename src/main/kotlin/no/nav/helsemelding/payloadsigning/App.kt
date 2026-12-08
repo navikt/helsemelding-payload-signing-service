@@ -33,7 +33,7 @@ fun main() = SuspendApp {
         resourceScope {
             val deps = dependencies()
 
-            val keyStoreManager = KeyStoreManager(*config().keyStore.toTypedArray())
+            val keyStoreManager = KeyStoreManager(*config().keyStoreConfigs.toTypedArray())
             val signingService = SigningService(keyStoreManager)
             val certificateAuthorities = config().certificateAuthorities
             val metadataReader = CertificateMetadataReader(config().certificateMetadata)
