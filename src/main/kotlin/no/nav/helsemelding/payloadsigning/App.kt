@@ -75,13 +75,13 @@ fun main() = SuspendApp {
 internal fun payloadProcessingModule(
     processingService: ProcessingService,
     meterRegistry: PrometheusMeterRegistry,
-    helseIdConnectionCheck: () -> Unit
+    helseId: () -> Unit
 ): Application.() -> Unit {
     return {
         installContentNegotiation()
         configureAuthentication()
         configureMetrics(meterRegistry)
-        configureRoutes(processingService, meterRegistry, helseIdConnectionCheck)
+        configureRoutes(processingService, meterRegistry, helseId)
     }
 }
 

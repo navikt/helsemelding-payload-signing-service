@@ -120,7 +120,7 @@ abstract class PayloadTestBase(body: PayloadTestBase.() -> Unit) : StringSpec() 
             val processingService = ProcessingService(signingService, verifySignatureService)
 
             val meterRegistry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
-            application(payloadProcessingModule(processingService, meterRegistry, helseIdConnectionCheck = {}))
+            application(payloadProcessingModule(processingService, meterRegistry, helseId = {}))
             testBlock()
         }
 

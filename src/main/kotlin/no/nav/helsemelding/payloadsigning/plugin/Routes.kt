@@ -1,6 +1,5 @@
 package no.nav.helsemelding.payloadsigning.plugin
 
-import arrow.core.Either
 import arrow.core.getOrElse
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.http.HttpStatusCode
@@ -31,10 +30,10 @@ data class ErrorResponse(val error: String)
 fun Application.configureRoutes(
     processingService: ProcessingService,
     registry: PrometheusMeterRegistry,
-    helseIdConnectionCheck: () -> Unit
+    helseId: () -> Unit
 ) {
     routing {
-        internalRoutes(registry, helseIdConnectionCheck)
+        internalRoutes(registry, helseId)
 
         authenticate(config().azureAuth.issuer.value) {
             externalRoutes(processingService)
@@ -44,7 +43,7 @@ fun Application.configureRoutes(
 
 fun Route.internalRoutes(
     registry: PrometheusMeterRegistry,
-    helseIdConnectionCheck: () -> Unit
+    helseId: () -> Unit
 ) {
     get("/prometheus") {
         call.respond(registry.scrape())
@@ -56,17 +55,9 @@ fun Route.internalRoutes(
         get("/health/readiness") {
             call.respondText("I'm ready! :)")
         }
-        get("/status/helseid") {
-            Either.catch { helseIdConnectionCheck() }.fold(
-                ifLeft = {
-                    log.warn { "HelseID JWKS connection check failed" }
-                    call.respondText(
-                        text = "HelseID JWKS is unavailable",
-                        status = HttpStatusCode.ServiceUnavailable
-                    )
-                },
-                ifRight = { call.respondText("HelseID JWKS is reachable") }
-            )
+        get("/helseid") {
+            helseId()
+            call.respondText("HelseID JWKS is reachable")
         }
     }
 }

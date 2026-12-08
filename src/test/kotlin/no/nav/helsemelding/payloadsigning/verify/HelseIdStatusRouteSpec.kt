@@ -16,32 +16,31 @@ import java.net.SocketTimeoutException
 class HelseIdStatusRouteSpec : StringSpec({
     "returns OK when JWKS is reachable" {
         statusApp {
-            val response = client.get("/internal/status/helseid")
+            val response = client.get("/internal/helseid")
 
             response.status shouldBe HttpStatusCode.OK
             response.bodyAsText() shouldBe "HelseID JWKS is reachable"
         }
     }
 
-    "returns service unavailable when JWKS cannot be reached" {
+    "returns 500 Internal Server Error when JWKS cannot be reached" {
         statusApp({ throw SocketTimeoutException("Read timed out") }) {
-            val response = client.get("/internal/status/helseid")
+            val response = client.get("/internal/helseid")
 
-            response.status shouldBe HttpStatusCode.ServiceUnavailable
-            response.bodyAsText() shouldBe "HelseID JWKS is unavailable"
+            response.status shouldBe HttpStatusCode.InternalServerError
         }
     }
 }) {
     companion object {
         private fun statusApp(
-            helseIdConnectionCheck: () -> Unit = {},
+            helseId: () -> Unit = {},
             testBlock: suspend ApplicationTestBuilder.() -> Unit
         ) = testApplication {
             application {
                 routing {
                     internalRoutes(
                         PrometheusMeterRegistry(PrometheusConfig.DEFAULT),
-                        helseIdConnectionCheck
+                        helseId
                     )
                 }
             }

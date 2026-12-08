@@ -211,7 +211,7 @@ fun withTestApplication(
                 "azureAuth.appScope" to config().azureAuth.appScope.value
             )
         }
-        application(payloadProcessingModule(processingService, meterRegistry, helseIdConnectionCheck = {}))
+        application(payloadProcessingModule(processingService, meterRegistry, helseId = {}))
         val client = createClient {
             install(ContentNegotiation) { json() }
         }

@@ -147,7 +147,7 @@ Compare the partner certificate's **Issuer** with the test CA's **Owner** (subje
 | Organization number | `certificateMetadata.organizationNumberDnSearchOrder` in [application.conf](src/main/resources/application.conf) lists the **subject** DN attributes to inspect on a business certificate, highest priority first. Names and numeric OIDs are equivalent: `serialnumber`, `2.5.4.5`, and `OID.2.5.4.5` select the same attribute. If both a serial number and an organization identifier contain valid numbers, the default order prefers the serial number. |
 | HelseID | [Local](src/main/resources/application_local.conf) and [dev](src/main/resources/application_dev.conf) settings define OpenID discovery, fallback issuer and JWKS URLs, allowed clock skew, and the allowed gap between token issuance and message generation. |
 
-`GET /internal/status/helseid` checks whether HelseID signing keys can be retrieved: `200` means keys are reachable, `503` means the check failed. It does **not** verify a message or check CRL/OCSP availability. Application readiness and liveness are separate endpoints: `/internal/health/readiness` and `/internal/health/liveness`.
+`GET /internal/helseid` returns `200 OK` when HelseID signing keys can be retrieved and `500 Internal Server Error` if the check fails. It does **not** verify a message or check CRL/OCSP availability. Application readiness and liveness are separate endpoints: `/internal/health/readiness` and `/internal/health/liveness`.
 
 ## Code and modules
 
