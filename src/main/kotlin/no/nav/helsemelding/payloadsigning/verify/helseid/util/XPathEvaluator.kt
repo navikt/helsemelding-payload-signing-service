@@ -12,6 +12,7 @@ import javax.xml.xpath.XPathFactory
 
 object XPathEvaluator {
 
+    private val MULTIPLE_WHITESPACE_REGEX = Regex("\\s+")
     private val xPathFactory: XPathFactory = XPathFactory.newInstance()
 
     fun stringAt(node: Node, namespaceContext: NamespaceContext?, xPath: String): Either<VerificationError, String?> =
@@ -42,6 +43,4 @@ object XPathEvaluator {
         val compiledExpression = xPath.compile(xPathExpression)
         compiledExpression.evaluate(contextNode, expectedResultType)
     }.mapLeft { VerificationError.HelseId("Invalid XPath expression", it) }
-
-    private val MULTIPLE_WHITESPACE_REGEX = Regex("\\s+")
 }

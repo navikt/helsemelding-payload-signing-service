@@ -46,6 +46,14 @@ class HelseIdTokenValidator(
     private val helseIdJwkSource: JWKSource<SecurityContext> = JWKSourceBuilder<SecurityContext>
         .create<SecurityContext>(jwksUrl).build()
 ) {
+
+    private val helseIdTokenXPath = """
+        /mh:MsgHead/mh:Document/mh:RefDoc
+            [mh:MsgType/@V = 'A']
+            [mh:MimeType/text() = 'application/jwt' or mh:MimeType/text() = 'application/json']
+        /mh:Content/bas:Base64Container
+    """.trimIndent()
+
     fun checkJwksConnection() {
         log.info { "Checking HelseID JWKS connection to $jwksUrl" }
         check(
@@ -74,11 +82,7 @@ class HelseIdTokenValidator(
     fun getNin(signedJwt: SignedJWT): Either<VerificationError, String?> = extractNin(signedJwt)
 
     fun getHelseIdTokenFromDocument(document: Document): Either<VerificationError, String?> = either {
-        val nodes = XPathEvaluator.nodesAt(
-            document,
-            msgHeadNamespaceContext,
-            "/mh:MsgHead/mh:Document/mh:RefDoc[mh:MsgType/@V='A']" + "[mh:MimeType/text()='application/jwt' or mh:MimeType/text()='application/json']" + "/mh:Content/bas:Base64Container"
-        ).bind()
+        val nodes = XPathEvaluator.nodesAt(document, msgHeadNamespaceContext, helseIdTokenXPath).bind()
         when (nodes.size) {
             0 -> null
             1 -> XPathEvaluator.stringAt(nodes[0], msgHeadNamespaceContext, "text()").bind()
