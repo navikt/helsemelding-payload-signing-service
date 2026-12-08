@@ -13,14 +13,13 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import no.nav.helsemelding.payloadsigning.config
 import no.nav.helsemelding.payloadsigning.verify.crypto.SignatureValidator
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import no.nav.helsemelding.payloadsigning.verify.helseid.NinResolver
 import no.nav.helsemelding.payloadsigning.verify.model.model.Payload
 import no.nav.helsemelding.payloadsigning.verify.testutils.PayloadTestBase
 import no.nav.helsemelding.payloadsigning.verify.testutils.asByteArray
-import no.nav.helsemelding.payloadsigning.verify.testutils.testBusinessPolicies
+import no.nav.helsemelding.payloadsigning.verify.testutils.testMetadataReader
 import no.nav.helsemelding.payloadsigning.verify.util.createDocument
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLChecker
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateValidator
@@ -28,7 +27,7 @@ import org.apache.xml.security.utils.Constants
 import org.w3c.dom.Document
 
 class VerifySignatureServiceSpec : PayloadTestBase({
-    val dnSearchOrder = config().organizationNumberDnSearchOrder
+    val metadataReader = testMetadataReader()
 
     fun buildProcessor(ninResolver: NinResolver): VerifySignatureService {
         val crlChecker = mockk<CRLChecker>()
@@ -36,8 +35,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
         return VerifySignatureService(
             certificateValidator = CertificateValidator(crlChecker = crlChecker),
             ninResolver = ninResolver,
-            businessPolicies = testBusinessPolicies,
-            organizationNumberDnSearchOrder = dnSearchOrder
+            metadataReader = metadataReader
         )
     }
 
@@ -96,8 +94,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
         val verifySignatureService = VerifySignatureService(
             CertificateValidator(crlChecker = crlChecker),
             ninResolver = mockk(),
-            businessPolicies = testBusinessPolicies,
-            organizationNumberDnSearchOrder = dnSearchOrder
+            metadataReader = metadataReader
         )
         val payload: Payload = Fixtures.validCopaymentRequest()
         val request = baseRequest(bytes = payload.bytes!!)
@@ -115,8 +112,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
             certificateValidator = mockk<CertificateValidator>(),
             signatureValidator = signatureValidator,
             ninResolver = mockk(),
-            businessPolicies = testBusinessPolicies,
-            organizationNumberDnSearchOrder = dnSearchOrder
+            metadataReader = metadataReader
         )
         val payload: Payload = Fixtures.validCopaymentRequest()
         val request = baseRequest(bytes = payload.bytes!!)
@@ -127,9 +123,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
     }
 
     "validateReadablePayload registers SIGNATURE_CHECK_FAILED without certificate when the signature element is missing" {
-        val verifySignatureService = VerifySignatureService(
-            mockk<CertificateValidator>(), ninResolver = mockk(), businessPolicies = testBusinessPolicies, organizationNumberDnSearchOrder = dnSearchOrder
-        )
+        val verifySignatureService = VerifySignatureService(mockk(), ninResolver = mockk(), metadataReader = metadataReader)
         val payload: Payload = Fixtures.validCopaymentRequest().copy(bytes = "<unsigned/>".toByteArray())
         val request = baseRequest(bytes = payload.bytes!!)
 
@@ -143,9 +137,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
         coEvery { certificateValidator.validateCertificate(any()) } returns Either.Left(
             VerificationError.Certificate("Certificate has expired")
         )
-        val verifySignatureService = VerifySignatureService(
-            certificateValidator, ninResolver = mockk(), businessPolicies = testBusinessPolicies, organizationNumberDnSearchOrder = dnSearchOrder
-        )
+        val verifySignatureService = VerifySignatureService(certificateValidator, ninResolver = mockk(), metadataReader = metadataReader)
         val payload: Payload = Fixtures.validCopaymentRequest()
         val request = baseRequest(bytes = payload.bytes!!)
         val certificate = Fixtures.signingCertificate()
@@ -161,7 +153,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
         val signatureValidator = mockk<SignatureValidator>()
         val certificateValidator = mockk<CertificateValidator>()
         val verifySignatureService =
-            VerifySignatureService(certificateValidator, signatureValidator, mockk(), testBusinessPolicies, dnSearchOrder)
+            VerifySignatureService(certificateValidator, signatureValidator, mockk(), metadataReader)
         val document = createDocument(Fixtures.validCopaymentRequest().bytes!!.inputStream())
         val keyInfo = document.getElementsByTagNameNS(Constants.SignatureSpecNS, Constants._TAG_KEYINFO).item(0)
         keyInfo.parentNode.removeChild(keyInfo)

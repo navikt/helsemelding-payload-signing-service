@@ -31,8 +31,8 @@ import no.nav.helsemelding.payloadsigning.service.SigningService
 import no.nav.helsemelding.payloadsigning.service.VerifySignatureService
 import no.nav.helsemelding.payloadsigning.verify.helseid.HelseIdTokenValidator
 import no.nav.helsemelding.payloadsigning.verify.helseid.NinResolver
-import no.nav.helsemelding.payloadsigning.verify.ocspstatus.BusinessCertificatePolicies
 import no.nav.helsemelding.payloadsigning.verify.ocspstatus.OcspStatusService
+import no.nav.helsemelding.payloadsigning.verify.testutils.testMetadataReader
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLChecker
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLRetriever
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateValidator
@@ -194,16 +194,12 @@ fun withTestApplication(
         )
 
         val helseIdTokenValidator = HelseIdTokenValidator()
-        val businessPolicies = BusinessCertificatePolicies(config().businessCertificatePolicyOids)
-        val dnSearchOrder = config().organizationNumberDnSearchOrder
-        val ocspStatusService = OcspStatusService(
-            client, keyStoreManager, certificateAuthorities, businessPolicies, config().seid2OrganizationIdentifierOid, dnSearchOrder
-        )
+        val metadataReader = testMetadataReader()
+        val ocspStatusService = OcspStatusService(client, keyStoreManager, certificateAuthorities, metadataReader)
         val verifySignatureService = VerifySignatureService(
             certificateValidator,
             ninResolver = NinResolver(helseIdTokenValidator, ocspStatusService),
-            businessPolicies = businessPolicies,
-            organizationNumberDnSearchOrder = dnSearchOrder
+            metadataReader = metadataReader
         )
         val processingService = ProcessingService(signingService, verifySignatureService)
 

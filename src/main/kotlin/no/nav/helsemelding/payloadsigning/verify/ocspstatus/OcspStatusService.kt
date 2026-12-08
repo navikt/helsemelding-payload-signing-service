@@ -43,9 +43,7 @@ class OcspStatusService(
     val httpClient: HttpClient,
     val signingKeyStoreManager: KeyStoreManager,
     private val certificateAuthorities: List<CertificateAuthority>,
-    private val businessPolicies: BusinessCertificatePolicies,
-    private val seid2OrganizationIdentifierOid: String,
-    private val organizationNumberDnSearchOrder: List<String>,
+    private val metadataReader: CertificateMetadataReader,
     private val trustStore: KeyStoreManager = KeyStoreManager(config().trustStore)
 ) {
     private val bcProvider = BouncyCastleProvider()
@@ -120,7 +118,7 @@ class OcspStatusService(
     suspend fun getOCSPStatus(certificate: X509Certificate): Either<VerificationError, CertificateInfo> = either {
         val certificateIssuer = certificateMetadata { certificate.issuerX500Principal.name }.bind()
         val ocspResponderCertificate = getOcspResponderCertificate(certificateIssuer).bind()
-        val certificateType = businessPolicies.typeOf(certificate).mapLeft { requestFailure(it.cause) }.bind()
+        val certificateType = metadataReader.typeOf(certificate).mapLeft { requestFailure(it.cause) }.bind()
         val request = createOCSPRequest(certificate, ocspResponderCertificate, certificateType).bind()
         val responderName = certificateMetadata { ocspResponderCertificate.subjectX500Principal.name }.bind()
         log.debug { "Checking certificateAuthorities for: $responderName" }
@@ -138,9 +136,7 @@ class OcspStatusService(
         val ssn = getSSN(basicResponse).bind()
         if (certificateType == CertificateType.PERSONAL) validateNin(ssn).bind()
         val singleResponse = certificateMetadata { basicResponse.responses[0] }.bind()
-        createCertificateInfoFromOCSPResponse(
-            certificate, singleResponse, ssn, certificateType, seid2OrganizationIdentifierOid, organizationNumberDnSearchOrder
-        ).bind()
+        createCertificateInfoFromOCSPResponse(certificate, singleResponse, ssn, certificateType, metadataReader).bind()
     }
 
     internal fun validateNin(nin: String): Either<VerificationError, Unit> = either {

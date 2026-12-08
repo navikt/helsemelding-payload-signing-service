@@ -1,6 +1,7 @@
 package no.nav.helsemelding.payloadsigning.verify.testutils
 
-import no.nav.helsemelding.payloadsigning.verify.ocspstatus.BusinessCertificatePolicies
+import no.nav.helsemelding.payloadsigning.config.CertificateMetadataConfig
+import no.nav.helsemelding.payloadsigning.verify.ocspstatus.CertificateMetadataReader
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.w3c.dom.Document
 import java.io.ByteArrayOutputStream
@@ -12,7 +13,17 @@ import javax.xml.transform.dom.DOMSource
 import javax.xml.transform.stream.StreamResult
 
 internal const val NAV_TEST_BUSINESS_POLICY_OID = "2.16.578.1.26.1.0.9.9"
-internal val testBusinessPolicies = BusinessCertificatePolicies(listOf(NAV_TEST_BUSINESS_POLICY_OID))
+internal fun testMetadataReader(
+    searchOrder: List<String> = listOf("ou", "o"),
+    seid2Oid: String = "OID.2.5.4.97",
+    policyOids: List<String> = listOf(NAV_TEST_BUSINESS_POLICY_OID)
+) = CertificateMetadataReader(
+    CertificateMetadataConfig(
+        seid2OrganizationIdentifierOid = seid2Oid,
+        organizationNumberDnSearchOrder = searchOrder,
+        businessCertificatePolicyOids = policyOids
+    )
+)
 
 internal fun Document.asByteArray(): ByteArray {
     return ByteArrayOutputStream().use {

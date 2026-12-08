@@ -64,7 +64,6 @@ internal suspend fun ResourceScope.metricsRegistry(): PrometheusMeterRegistry =
 
 suspend fun ResourceScope.dependencies(): Dependencies = awaitAll {
     val metricsRegistry = async { metricsRegistry() }
-//    val httpClient = async { install({ createVerificationHttpClient() }) { client, _ -> client.close() } }
     val httpClient = async { httpClient(config().httpClient) }
 
     Dependencies(
