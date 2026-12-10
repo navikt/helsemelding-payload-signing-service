@@ -40,6 +40,7 @@ import java.time.ZoneOffset
 import java.util.Date
 import javax.security.auth.x500.X500Principal
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 class CRLCheckerSpec : StringSpec({
 
@@ -359,8 +360,7 @@ class CRLCheckerSpec : StringSpec({
         coroutineScope {
             val lookupA = async { checker.getCRLRevocationInfo(issuerA, serial) }
             try {
-                // FIXME: Legacy Long overload can be converted to Duration
-                withTimeout(5_000) {
+                withTimeout(5.seconds) {
                     enteredA.await()
                     checker.getCRLRevocationInfo(issuerB, serial).shouldBeRight(Unit)
                     lookupA.isCompleted shouldBe false

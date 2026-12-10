@@ -76,7 +76,8 @@ class CertificateExtSpec : StringSpec({
 
     "locator uses subject authority information without reading the chain" {
         val access = AuthorityInformationAccess(
-            AccessDescription.id_ad_ocsp, GeneralName(GeneralName.uniformResourceIdentifier, "http://localhost/ocsp")
+            AccessDescription.id_ad_ocsp,
+            GeneralName(GeneralName.uniformResourceIdentifier, "http://localhost/ocsp")
         )
         val subject = mockk<X509Certificate> {
             every { getExtensionValue(Extension.authorityInfoAccess.id) } returns DEROctetString(access.encoded).encoded

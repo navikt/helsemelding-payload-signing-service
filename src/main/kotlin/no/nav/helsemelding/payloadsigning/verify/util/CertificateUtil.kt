@@ -1,5 +1,6 @@
 package no.nav.helsemelding.payloadsigning.verify.util
 
+import arrow.core.Either
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.security.cert.CertificateFactory
 import java.security.cert.X509CRL
@@ -12,7 +13,7 @@ internal fun isSelfIssued(certificate: X509Certificate) =
 
 private val provider = BouncyCastleProvider()
 
-fun createCRLFile(byteArray: ByteArray): X509CRL {
+fun createCRLFile(byteArray: ByteArray): Either<Throwable, X509CRL> = Either.catch {
     val factory = CertificateFactory.getInstance("X.509", provider)
-    return factory.generateCRL(byteArray.inputStream()) as X509CRL
+    factory.generateCRL(byteArray.inputStream()) as X509CRL
 }

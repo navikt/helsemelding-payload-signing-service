@@ -44,15 +44,15 @@ internal object MsgHeadReader {
         ensureNotNull(date) { VerificationError.HelseId("GenDate element missing or empty in document") }
         log.debug { "Timestamp string to be parsed: <$date>" }
         Either.catch { ZonedDateTime.parse(date).toInstant() }.fold(
-            ifLeft = {
-                Either.catch {
-                    // FIXME: Move to its own function
-                    LocalDateTime.parse(date, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-                        .atZone(ZoneId.of("Europe/Oslo"))
-                        .toInstant()
-                }.mapLeft { VerificationError.HelseId(it.message ?: "Invalid GenDate", it) }
-            },
+            ifLeft = { parseLocalGenerationTime(date) },
             ifRight = { Either.Right(it) }
         ).bind()
     }
+
+    private fun parseLocalGenerationTime(date: String): Either<VerificationError.HelseId, Instant> =
+        Either.catch {
+            LocalDateTime.parse(date, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+                .atZone(ZoneId.of("Europe/Oslo"))
+                .toInstant()
+        }.mapLeft { VerificationError.HelseId(it.message ?: "Invalid GenDate", it) }
 }

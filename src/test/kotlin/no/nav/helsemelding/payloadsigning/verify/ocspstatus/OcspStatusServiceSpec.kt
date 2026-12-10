@@ -5,6 +5,8 @@ import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.ktor.client.HttpClient
@@ -38,7 +40,6 @@ import org.bouncycastle.asn1.x509.Extensions
 import org.bouncycastle.asn1.x509.PolicyInformation
 import org.bouncycastle.cert.X509CertificateHolder
 import org.bouncycastle.cert.ocsp.BasicOCSPResp
-import org.bouncycastle.cert.ocsp.CertificateStatus as OcspCertificateStatus
 import org.bouncycastle.cert.ocsp.OCSPException
 import org.bouncycastle.cert.ocsp.OCSPReq
 import org.bouncycastle.cert.ocsp.OCSPResp
@@ -54,6 +55,7 @@ import java.security.KeyPair
 import java.security.cert.X509Certificate
 import java.util.Date
 import javax.security.auth.x500.X500Principal
+import org.bouncycastle.cert.ocsp.CertificateStatus as OcspCertificateStatus
 
 class OcspStatusServiceSpec : StringSpec({
     fun serviceWith(client: HttpClient) = OcspStatusService(client, mockk(), emptyList(), testMetadataReader(), trustStore = mockk())
@@ -76,60 +78,72 @@ class OcspStatusServiceSpec : StringSpec({
         return spyk(OcspStatusService(mockk(), keys, authorities, metadataReader, trustStore))
     }
 
-    fun subjectCertificate(type: CertificateType): X509Certificate = mockk {
+    fun subjectCertificate(policyOid: String? = null): X509Certificate = mockk {
         every { issuerX500Principal } returns issuerCertificate.subjectX500Principal
         every { serialNumber } returns BigInteger.valueOf(101)
         every { subjectX500Principal } returns X500Principal("CN=Test subject")
         every { notBefore } returns Date(0)
         every { notAfter } returns Date(1_000)
         every { getExtensionValue(Extension.authorityInfoAccess.id) } returns null
-        every { getExtensionValue(Extension.certificatePolicies.id) } returns if (type == CertificateType.BUSINESS) {
-            DEROctetString(CertificatePolicies(PolicyInformation(ASN1ObjectIdentifier(NAV_TEST_BUSINESS_POLICY_OID))).encoded).encoded
-        } else null
+        every { getExtensionValue(Extension.certificatePolicies.id) } returns policyOid?.let {
+            DEROctetString(CertificatePolicies(PolicyInformation(ASN1ObjectIdentifier(it))).encoded).encoded
+        }
     }
 
-    CertificateType.entries.forEach { type ->
-        "signed OCSP request for $type preserves the certificate ID, signer and extensions" {
-            val subject = subjectCertificate(type)
-            val signingCertificate = testKeystore.getKeyForIssuer(issuerCertificate.issuerX500Principal).second
-            val service = requestService()
-            val bytes = io.mockk.slot<ByteArray>()
-            coEvery { service.postOCSPRequest(endpoint, capture(bytes)) } coAnswers {
-                val nonce = OCSPReq(bytes.captured).getExtension(OCSPObjectIdentifiers.id_pkix_ocsp_nonce)
-                val entry = mockk<SingleResp> {
-                    every { getExtension(ssnPolicyID) } returns null
-                    every { certStatus } returns null
-                }
-                val basic = mockk<BasicOCSPResp> {
-                    every { getExtension(OCSPObjectIdentifiers.id_pkix_ocsp_nonce) } returns nonce
-                    every { getExtension(ssnPolicyID) } returns null
-                    every { certs } returns emptyArray()
-                    every { isSignatureValid(any()) } returns true
-                    every { responses } returns arrayOf(entry)
-                }
-                Either.Right(mockk<OCSPResp> {
+    suspend fun sendSignedRequest(subject: X509Certificate): Pair<OCSPReq, Either<VerificationError, CertificateInfo>> {
+        val service = requestService()
+        val bytes = io.mockk.slot<ByteArray>()
+        coEvery { service.postOCSPRequest(endpoint, capture(bytes)) } coAnswers {
+            val nonce = OCSPReq(bytes.captured).getExtension(OCSPObjectIdentifiers.id_pkix_ocsp_nonce)
+            val entry = mockk<SingleResp> {
+                every { getExtension(ssnPolicyID) } returns null
+                every { certStatus } returns null
+            }
+            val basic = mockk<BasicOCSPResp> {
+                every { getExtension(OCSPObjectIdentifiers.id_pkix_ocsp_nonce) } returns nonce
+                every { getExtension(ssnPolicyID) } returns null
+                every { certs } returns emptyArray()
+                every { isSignatureValid(any()) } returns true
+                every { responses } returns arrayOf(entry)
+            }
+            Either.Right(
+                mockk<OCSPResp> {
                     every { status } returns OCSPResponseStatus.SUCCESSFUL
                     every { responseObject } returns basic
-                })
-            }
-            val classified = metadataReader.classify(subject).shouldBeRight()
-
-            val result = service.getOCSPStatusFor(classified)
-            when (type) {
-                CertificateType.PERSONAL ->
-                    result.shouldBeLeft(VerificationError.OcspValidation("OCSP national identity number is blank"))
-                CertificateType.BUSINESS -> result.shouldBeRight().nin shouldBe ""
-            }
-
-            val request = OCSPReq(bytes.captured)
-            val id = request.requestList.single().certID
-            id.serialNumber shouldBe subject.serialNumber
-            id.matchesIssuer(X509CertificateHolder(issuerCertificate.encoded), JcaDigestCalculatorProviderBuilder().build()) shouldBe true
-            request.isSignatureValid(JcaContentVerifierProviderBuilder().build(signingCertificate)) shouldBe true
-            (request.getExtension(OCSPObjectIdentifiers.id_pkix_ocsp_nonce) != null) shouldBe true
-            (request.getExtension(ssnPolicyID) != null) shouldBe (type == CertificateType.PERSONAL)
-            verify(exactly = 1) { subject.getExtensionValue(Extension.certificatePolicies.id) }
+                }
+            )
         }
+        val classified = metadataReader.classify(subject).shouldBeRight()
+        val result = service.getOCSPStatusFor(classified)
+        return OCSPReq(bytes.captured) to result
+    }
+
+    fun assertSignedRequest(request: OCSPReq, subject: X509Certificate) {
+        val signingCertificate = testKeystore.getKeyForIssuer(issuerCertificate.issuerX500Principal).second
+        val id = request.requestList.single().certID
+        id.serialNumber shouldBe subject.serialNumber
+        id.matchesIssuer(X509CertificateHolder(issuerCertificate.encoded), JcaDigestCalculatorProviderBuilder().build()) shouldBe true
+        request.isSignatureValid(JcaContentVerifierProviderBuilder().build(signingCertificate)) shouldBe true
+        request.getExtension(OCSPObjectIdentifiers.id_pkix_ocsp_nonce).shouldNotBeNull()
+        verify(exactly = 1) { subject.getExtensionValue(Extension.certificatePolicies.id) }
+    }
+
+    "signed OCSP request for a personal certificate asks for a national identity number and rejects a response without one" {
+        val subject = subjectCertificate()
+        val (request, result) = sendSignedRequest(subject)
+
+        assertSignedRequest(request, subject)
+        request.getExtension(ssnPolicyID).shouldNotBeNull()
+        result.shouldBeLeft(VerificationError.OcspValidation("OCSP national identity number is blank"))
+    }
+
+    "signed OCSP request for a business certificate does not ask for a national identity number and accepts a response without one" {
+        val subject = subjectCertificate(NAV_TEST_BUSINESS_POLICY_OID)
+        val (request, result) = sendSignedRequest(subject)
+
+        assertSignedRequest(request, subject)
+        request.getExtension(ssnPolicyID).shouldBeNull()
+        result.shouldBeRight().nin shouldBe ""
     }
 
     "signing key lookup failure retains its cause and takes priority over a missing endpoint" {
@@ -138,7 +152,7 @@ class OcspStatusServiceSpec : StringSpec({
         every { keys.getKeyForIssuer(issuerCertificate.issuerX500Principal) } throws cause
         val service = requestService(keys, authorities = emptyList())
 
-        service.getOCSPStatus(subjectCertificate(CertificateType.PERSONAL))
+        service.getOCSPStatus(subjectCertificate())
             .shouldBeLeft(VerificationError.OcspValidation("Failed to create OCSP request", cause))
 
         coVerify(exactly = 0) { service.postOCSPRequest(any(), any()) }
@@ -148,7 +162,7 @@ class OcspStatusServiceSpec : StringSpec({
         val service = requestService(authorities = emptyList())
         val issuer = issuerCertificate.subjectX500Principal.name
 
-        service.getOCSPStatus(subjectCertificate(CertificateType.PERSONAL))
+        service.getOCSPStatus(subjectCertificate())
             .shouldBeLeft(VerificationError.OcspValidation("$issuer not found in CA-list config."))
         coVerify(exactly = 0) { service.postOCSPRequest(any(), any()) }
     }
@@ -160,14 +174,14 @@ class OcspStatusServiceSpec : StringSpec({
         val failure = VerificationError.OcspUnavailable("Stopped after POST")
         coEvery { service.postOCSPRequest(endpoint, any()) } returns Either.Left(failure)
 
-        service.getOCSPStatus(subjectCertificate(CertificateType.PERSONAL)).shouldBeLeft(failure)
+        service.getOCSPStatus(subjectCertificate()).shouldBeLeft(failure)
         coVerify(exactly = 1) { service.postOCSPRequest(endpoint, any()) }
         coVerify(exactly = 0) { service.postOCSPRequest(alternate, any()) }
     }
 
     "authority information access read failure keeps its cause and stops before POST" {
         val service = requestService()
-        val subject = subjectCertificate(CertificateType.PERSONAL)
+        val subject = subjectCertificate()
         val cause = IllegalStateException("Unreadable authority information access")
         every { subject.getExtensionValue(Extension.authorityInfoAccess.id) } throws cause
 
@@ -177,7 +191,7 @@ class OcspStatusServiceSpec : StringSpec({
 
     "uses the truststore issuer for the request and the embedded responder key for the response" {
         val service = requestService()
-        val subject = subjectCertificate(CertificateType.PERSONAL)
+        val subject = subjectCertificate()
         val issuerKeys = KeyPair(issuerCertificate.publicKey, testKeystore.getKey("navtest-ca"))
         val responderKeys = CRLTestFactory.generateKeyPair()
         val responder = CRLTestFactory.generateLeafCertificate(

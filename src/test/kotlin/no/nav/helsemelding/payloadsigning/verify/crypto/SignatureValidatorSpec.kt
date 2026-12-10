@@ -18,10 +18,10 @@ import java.security.cert.X509Certificate
 class SignatureValidatorSpec : StringSpec({
 
     "Payload signature is valid" {
-        val validator = SignatureValidator()
         val inputStream = SignatureValidatorSpec::class.java.classLoader
             .getResourceAsStream("payload.xml")!!
         val document = createDocument(inputStream).retrieveSignatureElement().shouldBeRight()
+        val validator = SignatureValidator()
         validator.validate(document).shouldBeRight(Unit)
         validator.verifyAndGetCertificate(document).shouldBeRight(document.retrievePublicX509Certificate().shouldBeRight())
     }

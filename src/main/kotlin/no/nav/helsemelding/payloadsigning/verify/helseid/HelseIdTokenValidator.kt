@@ -46,9 +46,7 @@ class HelseIdTokenValidator(
     private val allowedClockSkewInMs: Long = config().helseId.allowedClockSkewInMs,
     private val allowedMessageGenerationGapInMs: Long = config().helseId.allowedMessageGenerationGapInMs,
     private val jwksUrl: URL = OpenIdConfigProvider.jwksUrl,
-    // FIXME: Type arguments are not allowed when static member is accessed. This will become an error in language version 2.5. See https://youtrack.jetbrains.com/issue/KTLC-390.
-    private val helseIdJwkSource: JWKSource<SecurityContext> = JWKSourceBuilder<SecurityContext>
-        .create<SecurityContext>(jwksUrl).build()
+    private val helseIdJwkSource: JWKSource<SecurityContext> = JWKSourceBuilder.create<SecurityContext>(jwksUrl).build()
 ) {
 
     fun checkJwksConnection() {

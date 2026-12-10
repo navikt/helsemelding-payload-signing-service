@@ -106,9 +106,8 @@ class KeyStoreManager(private vararg val keyStoreConfig: KeyStoreConfig) {
         }
     }
 
-    // FIXME: Change to use Either.catch
-    fun getCertificateChain(alias: String): Array<X509CertificateHolder> {
-        return keyStores
+    fun getCertificateChain(alias: String): Either<Throwable, Array<X509CertificateHolder>> = Either.catch {
+        keyStores
             .firstNotNullOfOrNull { (store) -> store.getCertificateChain(alias) }
             ?.filterIsInstance<X509Certificate>()?.map { JcaX509CertificateHolder(it) }?.toTypedArray()
             ?: emptyArray()
@@ -116,21 +115,18 @@ class KeyStoreManager(private vararg val keyStoreConfig: KeyStoreConfig) {
 
     fun getKeyForIssuer(issuer: X500Principal): Pair<PrivateKey, X509Certificate> {
         log.debug { "Checking key for ${issuer.name} " }
-        return getPrivateCertificates().filter { (alias, privCert) ->
-            // FIXME: Look into if this can be moved to its own function
-            issuer.name.split(", ", ",") // "getRdns", a workaround because no built-in functionality was found
-                .filter { rdn ->
-                    !listOf("C=", "L=", "ST=")
-                        .any { rdnToIgnore -> rdn.contains(rdnToIgnore, false) }
-                }
-                .any { rdn ->
-                    privCert.issuerX500Principal.name.contains(rdn) // "Loose" matching for key. RDN match for CN not needed
-                }
+        return getPrivateCertificates().filter { (_, certificate) ->
+            looselyMatchesIssuer(issuer, certificate)
         }.map {
             log.debug { "Serial number found: ${it.key} for issuer $issuer" }
             Pair(getPrivateKey(it.key.toBigInteger())!!, it.value)
         }.first()
     }
+
+    private fun looselyMatchesIssuer(issuer: X500Principal, certificate: X509Certificate): Boolean =
+        issuer.name.split(", ", ",") // "getRdns", a workaround because no built-in functionality was found
+            .filterNot { rdn -> listOf("C=", "L=", "ST=").any { rdn.contains(it) } }
+            .any { rdn -> certificate.issuerX500Principal.name.contains(rdn) } // "Loose" matching for key. RDN match for CN not needed
 
     private fun getPrivateCertificates(): Map<String, X509Certificate> {
         val certificates: MutableMap<String, X509Certificate> = HashMap()

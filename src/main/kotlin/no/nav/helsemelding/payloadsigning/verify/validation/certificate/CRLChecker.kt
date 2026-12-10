@@ -56,13 +56,17 @@ class CRLChecker internal constructor(
 
     private fun initializeCache(crl: CRL): CachedIssuer {
         val file = crl.file
-        val error = if (file == null) crl.validationError else validateCRL(crl.x500Name, file).fold(
-            ifLeft = {
-                log.warn("CRL validation for ${crl.x500Name} failed at startup!")
-                it
-            },
-            ifRight = { null }
-        )
+        val error = if (file == null) {
+            crl.validationError
+        } else {
+            validateCRL(crl.x500Name, file).fold(
+                ifLeft = {
+                    log.warn("CRL validation for ${crl.x500Name} failed at startup!")
+                    it
+                },
+                ifRight = { null }
+            )
+        }
         return CachedIssuer(crl.x500Name, crl.url, Snapshot(file, crl.updated, error))
     }
 
@@ -134,11 +138,7 @@ data class CRL(
     var file: X509CRL?,
     var updated: Instant = Instant.now(),
     var validationError: VerificationError.Crl? = null
-) {
-    // FIXME: Remove unused function
-    fun validate(crlFile: X509CRL, issuerCertificate: X509Certificate, provider: Provider): Either<VerificationError.Crl, Unit> =
-        validateCrlSignature(x500Name, crlFile, issuerCertificate, provider)
-}
+)
 
 private fun validateCrlSignature(
     expectedIssuer: X500Name,

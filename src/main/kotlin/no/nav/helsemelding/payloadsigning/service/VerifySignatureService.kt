@@ -11,6 +11,7 @@ import no.nav.helsemelding.payloadsigning.verify.ocspstatus.CertificateMetadataR
 import no.nav.helsemelding.payloadsigning.verify.util.createDocument
 import no.nav.helsemelding.payloadsigning.verify.util.retrieveSignatureElement
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateValidator
+import java.security.cert.X509Certificate
 
 class VerifySignatureService(
     private val certificateValidator: CertificateValidator,
@@ -26,14 +27,8 @@ class VerifySignatureService(
         val signature = document.retrieveSignatureElement().bind()
         val certificate = signatureValidator.verifyAndGetCertificate(signature).bind()
         certificateValidator.validateCertificate(certificate)
-            .mapLeft {
-                // FIXME: Move this to its own method
-                if (it is VerificationError.Certificate) {
-                    it.copy(description = it.description + ", serial number: ${certificate.serialNumber.toString(16)}")
-                } else {
-                    it
-                }
-            }.bind()
+            .mapLeft { it.withCertificateSerialNumber(certificate) }
+            .bind()
         val classified = metadataReader.classify(certificate).bind()
         val signedByOrg = metadataReader.organizationNumber(certificate, classified.type).bind()
         val signedByPid = ninResolver.resolveClassified(document, classified).bind()
@@ -43,4 +38,11 @@ class VerifySignatureService(
             signedByOrg = signedByOrg
         )
     }
+
+    private fun VerificationError.withCertificateSerialNumber(certificate: X509Certificate): VerificationError =
+        if (this is VerificationError.Certificate) {
+            copy(description = "$description, serial number: ${certificate.serialNumber.toString(16)}")
+        } else {
+            this
+        }
 }

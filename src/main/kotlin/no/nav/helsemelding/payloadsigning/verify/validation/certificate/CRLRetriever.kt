@@ -1,6 +1,7 @@
 package no.nav.helsemelding.payloadsigning.verify.validation.certificate
 
 import arrow.core.Either
+import arrow.core.flatMap
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
@@ -42,15 +43,11 @@ class CRLRetriever(
         return CRL(issuer, url, file)
     }
 
-    // FIXME: Move catch down to createCRLFile
     suspend fun updateCRL(crlUrl: String): Either<VerificationError.Crl, X509CRL> =
-        Either.catch {
-            createCRLFile(
-                httpClient.get(crlUrl).body<ByteArray>()
-            ).also {
-                log.info("CRL from <$crlUrl> updated")
+        Either.catch { httpClient.get(crlUrl).body<ByteArray>() }
+            .flatMap(::createCRLFile)
+            .onRight { log.info("CRL from <$crlUrl> updated") }
+            .mapLeft {
+                VerificationError.Crl("Could not update CRL from $crlUrl", it)
             }
-        }.mapLeft {
-            VerificationError.Crl("Could not update CRL from $crlUrl", it)
-        }
 }

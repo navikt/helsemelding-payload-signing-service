@@ -331,12 +331,14 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
         val incorrectKey = RSAKeyGenerator(2048).generate().toPublicJWK()
         val correctKey = signingKey.toPublicJWK()
 
-        SignedJWT.parse(token).verify(JWKSource { selector, _ ->
-            selector.matcher.keyIDs shouldBe setOf("local-rsa")
-            selector.matcher.x509CertSHA256Thumbprints shouldBe setOf(signingKey.computeThumbprint())
-            selector.matcher.keyUses shouldBe setOf(KeyUse.SIGNATURE)
-            listOf(incorrectKey, correctKey)
-        }).shouldBeRight(false)
+        SignedJWT.parse(token).verify(
+            JWKSource { selector, _ ->
+                selector.matcher.keyIDs shouldBe setOf("local-rsa")
+                selector.matcher.x509CertSHA256Thumbprints shouldBe setOf(signingKey.computeThumbprint())
+                selector.matcher.keyUses shouldBe setOf(KeyUse.SIGNATURE)
+                listOf(incorrectKey, correctKey)
+            }
+        ).shouldBeRight(false)
 
         SignedJWT.parse(token).verify(JWKSource { _, _ -> listOf(correctKey, incorrectKey) }).shouldBeRight(true)
         SignedJWT.parse(token).verify(JWKSource { _, _ -> listOf(mockk<JWK>()) }).shouldBeRight(false)

@@ -55,17 +55,18 @@ class CertificateValidator(
             .bind()
         Either.catch { builder.build(pkixParams) }
             .map { }
-            .mapLeft { cause ->
-                // FIXME: Move this to its own method
-                when (cause) {
-                    is CertPathBuilderException -> VerificationError.Certificate(
-                        "Certificate validation failed for certificate issued by <${certificate.issuerX500Principal.name}>",
-                        cause
-                    )
-                    else -> VerificationError.Unexpected(cause.message ?: "Certificate validation failed", cause)
-                }
-            }.bind()
+            .mapLeft { pathBuildFailure(certificate, it) }
+            .bind()
     }
+
+    private fun pathBuildFailure(certificate: X509Certificate, cause: Throwable): VerificationError =
+        when (cause) {
+            is CertPathBuilderException -> VerificationError.Certificate(
+                "Certificate validation failed for certificate issued by <${certificate.issuerX500Principal.name}>",
+                cause
+            )
+            else -> VerificationError.Unexpected(cause.message ?: "Certificate validation failed", cause)
+        }
 
     private fun pkixParameters(certificate: X509Certificate): PKIXBuilderParameters {
         val selector = X509CertSelector().apply { this.certificate = certificate }
@@ -101,16 +102,19 @@ class CertificateValidator(
 
     private fun logCrlFailure(certificate: X509Certificate, failure: VerificationError) {
         if (failure is VerificationError.Certificate) return
+        logger.warn(crlFailureWarning(certificate))
+    }
+
+    private fun crlFailureWarning(certificate: X509Certificate): String {
         val distributionPoint = Either.catch {
             val crlDistributionPoint = certificate.getExtensionValue(Extension.cRLDistributionPoints.toString())
             CRLDistPoint.getInstance(JcaX509ExtensionUtils.parseExtensionValue(crlDistributionPoint))
         }.getOrNull()
 
-        // FIXME: Move this it's own method. Possible suggestion .also and/or extension function
-        if (distributionPoint != null) {
-            logger.warn("CRL check for $distributionPoint failed")
+        return if (distributionPoint != null) {
+            "CRL check for $distributionPoint failed"
         } else {
-            logger.warn("CRL check failed for certificate <${certificate.serialNumber.toString(16)}>")
+            "CRL check failed for certificate <${certificate.serialNumber.toString(16)}>"
         }
     }
 }

@@ -23,8 +23,8 @@ import no.nav.helsemelding.payloadsigning.verify.model.model.Payload
 import no.nav.helsemelding.payloadsigning.verify.ocspstatus.OcspStatusService
 import no.nav.helsemelding.payloadsigning.verify.testutils.PayloadTestBase
 import no.nav.helsemelding.payloadsigning.verify.testutils.asByteArray
-import no.nav.helsemelding.payloadsigning.verify.testutils.testMetadataReader
 import no.nav.helsemelding.payloadsigning.verify.testutils.testKeystore
+import no.nav.helsemelding.payloadsigning.verify.testutils.testMetadataReader
 import no.nav.helsemelding.payloadsigning.verify.util.createDocument
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLChecker
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateValidator
