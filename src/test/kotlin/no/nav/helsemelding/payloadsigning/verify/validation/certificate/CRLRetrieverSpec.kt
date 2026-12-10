@@ -16,6 +16,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.spyk
 import kotlinx.coroutines.CancellationException
@@ -86,6 +87,14 @@ class CRLRetrieverSpec : StringSpec({
         coEvery { retriever.updateCRL("url") } throws CancellationException("cancelled")
 
         shouldThrow<CancellationException> { retriever.updateAllCRLs() }
+    }
+
+    "an invalid issuer DN fails before looking up its URL" {
+        val retriever = spyk(CRLRetriever(mockk(), mapOf("not a DN" to "url")))
+
+        shouldThrow<IllegalArgumentException> { retriever.updateAllCRLs() }
+
+        coVerify(exactly = 0) { retriever.updateCRL(any()) }
     }
 
     "malformed downloaded bytes return a CRL error at decoding" {

@@ -32,11 +32,23 @@ class CertificateMetadataReader(config: CertificateMetadataConfig) {
         require(subjectAttributes.isNotEmpty()) { "organizationNumberDnSearchOrder must contain at least one attribute" }
     }
 
+    internal fun classify(certificate: X509Certificate): Either<VerificationError, ClassifiedCertificate> =
+        typeOf(certificate).map { ClassifiedCertificate(certificate, it, this) }
+
     internal fun typeOf(certificate: X509Certificate): Either<VerificationError, CertificateType> = certificateMetadata {
         val bytes = certificate.getExtensionValue(Extension.certificatePolicies.id) ?: return@certificateMetadata CertificateType.PERSONAL
         val policies = CertificatePolicies.getInstance(JcaX509ExtensionUtils.parseExtensionValue(bytes))
         val business = policies.policyInformation.any { it.policyQualifiers == null && it.policyIdentifier.id in identifiers }
         if (business) CertificateType.BUSINESS else CertificateType.PERSONAL
+    }
+
+    internal class ClassifiedCertificate(
+        val certificate: X509Certificate,
+        val type: CertificateType,
+        private val classifiedBy: CertificateMetadataReader
+    ) {
+        fun typeFor(reader: CertificateMetadataReader): Either<VerificationError, CertificateType> =
+            if (reader === classifiedBy) Either.Right(type) else reader.typeOf(certificate)
     }
 
     internal fun organizationNumber(certificate: X509Certificate, type: CertificateType): Either<VerificationError, String?> = certificateMetadata {

@@ -9,7 +9,6 @@ import no.nav.helsemelding.payloadsigning.verify.helseid.NinResolver
 import no.nav.helsemelding.payloadsigning.verify.model.model.Payload
 import no.nav.helsemelding.payloadsigning.verify.ocspstatus.CertificateMetadataReader
 import no.nav.helsemelding.payloadsigning.verify.util.createDocument
-import no.nav.helsemelding.payloadsigning.verify.util.retrievePublicX509Certificate
 import no.nav.helsemelding.payloadsigning.verify.util.retrieveSignatureElement
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateValidator
 
@@ -25,8 +24,7 @@ class VerifySignatureService(
             .mapLeft { VerificationError.Xml(it.message ?: "Invalid XML payload", it) }
             .bind()
         val signature = document.retrieveSignatureElement().bind()
-        val certificate = signature.retrievePublicX509Certificate().bind()
-        signatureValidator.validate(signature).bind()
+        val certificate = signatureValidator.verifyAndGetCertificate(signature).bind()
         certificateValidator.validateCertificate(certificate)
             .mapLeft {
                 if (it is VerificationError.Certificate) {
@@ -35,9 +33,9 @@ class VerifySignatureService(
                     it
                 }
             }.bind()
-        val certificateType = metadataReader.typeOf(certificate).bind()
-        val signedByOrg = metadataReader.organizationNumber(certificate, certificateType).bind()
-        val signedByPid = ninResolver.resolve(document, certificate).bind()
+        val classified = metadataReader.classify(certificate).bind()
+        val signedByOrg = metadataReader.organizationNumber(certificate, classified.type).bind()
+        val signedByPid = ninResolver.resolveClassified(document, classified).bind()
         Payload(
             bytes = request.bytes,
             signedByPid = signedByPid,

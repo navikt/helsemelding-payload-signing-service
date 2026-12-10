@@ -56,7 +56,7 @@ class HelseIDCreator(pathToKeystore: String, keystoreType: String = "jks", priva
 
     fun getToken(
         alias: String? = null,
-        pid: String,
+        pid: String?,
         audiences: List<String> = listOf(HelseIdTokenValidator.SUPPORTED_AUDIENCE.first()),
         scopes: List<String> = listOf(HelseIdTokenValidator.SUPPORTED_SCOPES.first()),
         algo: JWSAlgorithm = JWSAlgorithm.RS256,
@@ -68,7 +68,7 @@ class HelseIDCreator(pathToKeystore: String, keystoreType: String = "jks", priva
 
     private fun getSignedJWT(
         alias: String? = null,
-        pid: String,
+        pid: String?,
         audiences: List<String>,
         scopes: List<String>,
         algo: JWSAlgorithm,
@@ -79,7 +79,7 @@ class HelseIDCreator(pathToKeystore: String, keystoreType: String = "jks", priva
         val expirationTime = Date(now.time + MS_IN_A_DAY * EXPIRATION_DAYS)
         val clientId = UUID.randomUUID().toString()
         val claimsSet = JWTClaimsSet.Builder()
-            .subject(hash(clientId + pid))
+            .subject(hash(clientId + pid.orEmpty()))
             .issuer(TEST_ISSUER)
             .expirationTime(expirationTime)
             .audience(
@@ -93,7 +93,7 @@ class HelseIDCreator(pathToKeystore: String, keystoreType: String = "jks", priva
             .claim("idp", "testidp-oidc")
             .claim("helseid://claims/identity/security_level", "4")
             .claim("helseid://claims/hpr/hpr_number", listOf("431001110"))
-            .claim("helseid://claims/identity/pid", pid)
+            .apply { pid?.let { claim("helseid://claims/identity/pid", it) } }
             .claim("amr", listOf("pwd"))
             .claim(
                 "scope",

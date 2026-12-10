@@ -30,7 +30,7 @@ class ProcessingService(
     suspend fun processIncoming(request: PayloadRequest): Either<VerificationError, IncomingPayloadResponse> =
         verifySignatureService.validateReadablePayload(request).map {
             log.info { "Payload signature verified" }
-            IncomingPayloadResponse(processedPayload = it)
+            IncomingPayloadResponse.success(it)
         }
 
     fun processOutgoing(request: PayloadRequest): Either<ProcessingError, PayloadResponse> =

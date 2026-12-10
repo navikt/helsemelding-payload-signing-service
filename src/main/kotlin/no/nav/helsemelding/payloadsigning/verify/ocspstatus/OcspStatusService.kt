@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import no.nav.helsemelding.payloadsigning.config
 import no.nav.helsemelding.payloadsigning.keystore.KeyStoreManager
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
+import no.nav.helsemelding.payloadsigning.verify.ocspstatus.CertificateMetadataReader.ClassifiedCertificate
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateAuthority
 import org.bouncycastle.asn1.ocsp.OCSPObjectIdentifiers
 import org.bouncycastle.asn1.ocsp.OCSPResponseStatus
@@ -29,8 +30,10 @@ import org.bouncycastle.cert.ocsp.OCSPException
 import org.bouncycastle.cert.ocsp.OCSPReq
 import org.bouncycastle.cert.ocsp.OCSPReqBuilder
 import org.bouncycastle.cert.ocsp.OCSPResp
+import org.bouncycastle.cert.ocsp.SingleResp
 import org.bouncycastle.cert.ocsp.jcajce.JcaCertificateID
 import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.bouncycastle.operator.ContentVerifierProvider
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.bouncycastle.operator.jcajce.JcaContentVerifierProviderBuilder
 import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder
@@ -38,6 +41,8 @@ import java.io.IOException
 import java.security.cert.X509Certificate
 
 private val log = KotlinLogging.logger {}
+
+internal data class ValidatedOcspResponse(val basic: BasicOCSPResp, val single: SingleResp)
 
 class OcspStatusService(
     val httpClient: HttpClient,
@@ -49,43 +54,53 @@ class OcspStatusService(
     private val bcProvider = BouncyCastleProvider()
 
     private fun createOCSPRequest(
-        certificateFromSignature: X509Certificate,
-        ocspResponderCertificate: X509Certificate,
+        subjectCertificate: X509Certificate,
+        issuerCertificate: X509Certificate,
         certificateType: CertificateType
     ): Either<VerificationError, OCSPReq> = either {
-        val extensionsGenerator = ExtensionsGenerator()
-        val chainAndProvider = Either.catch {
-            signingKeyStoreManager.getCertificateChain(certificateFromSignature.issuerX500Principal.name) to
-                X500Name(ocspResponderCertificate.subjectX500Principal.name)
-        }.mapLeft { requestFailure(it) }.bind()
-        extensionsGenerator.addServiceLocator(certificateFromSignature, chainAndProvider.second, chainAndProvider.first)
-            .mapLeft { requestFailure(it.cause) }.bind()
+        val extensions = requestExtensions(subjectCertificate, issuerCertificate, certificateType).bind()
+        Either.catch { buildSignedRequest(subjectCertificate, issuerCertificate, extensions) }
+            .mapLeft(::requestFailure).bind()
+    }
+
+    private fun requestExtensions(
+        subjectCertificate: X509Certificate,
+        issuerCertificate: X509Certificate,
+        certificateType: CertificateType
+    ): Either<VerificationError, ExtensionsGenerator> = either {
+        val (issuerChain, issuerName) = Either.catch {
+            signingKeyStoreManager.getCertificateChain(subjectCertificate.issuerX500Principal.name) to
+                X500Name(issuerCertificate.subjectX500Principal.name)
+        }.mapLeft(::requestFailure).bind()
+        val extensions = ExtensionsGenerator()
+        extensions.addServiceLocator(subjectCertificate, issuerName, issuerChain).mapLeft { requestFailure(it.cause) }.bind()
         Either.catch {
-            if (certificateType == CertificateType.PERSONAL) extensionsGenerator.addSsnExtension()
-            extensionsGenerator.addNonceExtension()
-            val requestorSignDetails = signingKeyStoreManager.getKeyForIssuer(ocspResponderCertificate.issuerX500Principal)
-            OCSPReqBuilder().apply {
-                setRequestExtensions(extensionsGenerator.generate())
-                setRequestorName(GeneralName(GeneralName.directoryName, requestorSignDetails.second.subjectX500Principal.name))
-                val digCalcProv = JcaDigestCalculatorProviderBuilder().setProvider(bcProvider).build()
-                addRequest(
-                    JcaCertificateID(
-                        digCalcProv.get(CertificateID.HASH_SHA1),
-                        ocspResponderCertificate,
-                        certificateFromSignature.serialNumber
-                    )
-                )
-            }.build(
-                JcaContentSignerBuilder("SHA256WITHRSAENCRYPTION").setProvider(bcProvider).build(requestorSignDetails.first),
-                signingKeyStoreManager.getCertificateChain(signingKeyStoreManager.getCertificateAlias(requestorSignDetails.second))
-            ).also { log.debug { "OCSP Request created" } }
-        }.mapLeft { requestFailure(it) }.bind()
+            if (certificateType == CertificateType.PERSONAL) extensions.addSsnExtension()
+            extensions.addNonceExtension()
+        }.mapLeft(::requestFailure).bind()
+        extensions
+    }
+
+    private fun buildSignedRequest(
+        subjectCertificate: X509Certificate,
+        issuerCertificate: X509Certificate,
+        extensions: ExtensionsGenerator
+    ): OCSPReq {
+        val (requestSigningKey, requestSigningCertificate) = signingKeyStoreManager.getKeyForIssuer(issuerCertificate.issuerX500Principal)
+        val builder = OCSPReqBuilder()
+        builder.setRequestExtensions(extensions.generate())
+        builder.setRequestorName(GeneralName(GeneralName.directoryName, requestSigningCertificate.subjectX500Principal.name))
+        val digests = JcaDigestCalculatorProviderBuilder().setProvider(bcProvider).build()
+        builder.addRequest(JcaCertificateID(digests.get(CertificateID.HASH_SHA1), issuerCertificate, subjectCertificate.serialNumber))
+        val signer = JcaContentSignerBuilder("SHA256WITHRSAENCRYPTION").setProvider(bcProvider).build(requestSigningKey)
+        val signingChain = signingKeyStoreManager.getCertificateChain(signingKeyStoreManager.getCertificateAlias(requestSigningCertificate))
+        return builder.build(signer, signingChain).also { log.debug { "OCSP Request created" } }
     }
 
     private fun requestFailure(cause: Throwable?): VerificationError =
         VerificationError.OcspValidation("Failed to create OCSP request", cause)
 
-    private fun getOcspResponderCertificate(certificateIssuer: String): Either<VerificationError, X509Certificate> = either {
+    private fun findIssuerCertificate(certificateIssuer: String): Either<VerificationError, X509Certificate> = either {
         val certificate = certificateMetadata {
             trustStore.aliasSequence().map { trustStore.getCertificate(it) }
                 .firstOrNull { it.subjectX500Principal.name == certificateIssuer }
@@ -115,28 +130,40 @@ class OcspStatusService(
         }
     }
 
-    suspend fun getOCSPStatus(certificate: X509Certificate): Either<VerificationError, CertificateInfo> = either {
+    suspend fun getOCSPStatus(certificate: X509Certificate): Either<VerificationError, CertificateInfo> =
+        getOCSPStatus(certificate) { metadataReader.typeOf(certificate) }
+
+    internal suspend fun getOCSPStatusFor(classified: ClassifiedCertificate): Either<VerificationError, CertificateInfo> =
+        getOCSPStatus(classified.certificate) { classified.typeFor(metadataReader) }
+
+    private suspend fun getOCSPStatus(
+        certificate: X509Certificate,
+        readType: () -> Either<VerificationError, CertificateType>
+    ): Either<VerificationError, CertificateInfo> = either {
         val certificateIssuer = certificateMetadata { certificate.issuerX500Principal.name }.bind()
-        val ocspResponderCertificate = getOcspResponderCertificate(certificateIssuer).bind()
-        val certificateType = metadataReader.typeOf(certificate).mapLeft { requestFailure(it.cause) }.bind()
-        val request = createOCSPRequest(certificate, ocspResponderCertificate, certificateType).bind()
-        val responderName = certificateMetadata { ocspResponderCertificate.subjectX500Principal.name }.bind()
-        log.debug { "Checking certificateAuthorities for: $responderName" }
-        val ocspUrl = certificateMetadata {
-            certificateAuthorities.firstOrNull {
-                log.debug { "Checking: ${it.dn}" }
-                X500Name(it.dn) == X500Name(responderName)
-            }?.ocspUrl
-        }.bind()
-        ensureNotNull(ocspUrl) { VerificationError.OcspValidation("$responderName not found in CA-list config.") }
+        val issuerCertificate = findIssuerCertificate(certificateIssuer).bind()
+        val certificateType = readType().mapLeft { requestFailure(it.cause) }.bind()
+        val request = createOCSPRequest(certificate, issuerCertificate, certificateType).bind()
+        val ocspUrl = endpointFor(issuerCertificate).bind()
         val encoded = certificateMetadata { request.encoded }.bind()
         val response = postOCSPRequest(ocspUrl, encoded).bind()
         val requestNonce = certificateMetadata { request.getExtension(OCSPObjectIdentifiers.id_pkix_ocsp_nonce) }.bind()
-        val basicResponse = validateOcspResponse(response, requestNonce, ocspResponderCertificate).bind()
-        val ssn = getSSN(basicResponse).bind()
+        val validatedResponse = validateOcspResponse(response, requestNonce, issuerCertificate).bind()
+        val ssn = getSSN(validatedResponse).bind()
         if (certificateType == CertificateType.PERSONAL) validateNin(ssn).bind()
-        val singleResponse = certificateMetadata { basicResponse.responses[0] }.bind()
-        createCertificateInfoFromOCSPResponse(certificate, singleResponse, ssn, certificateType, metadataReader).bind()
+        createCertificateInfoFromOCSPResponse(certificate, validatedResponse.single, ssn, certificateType, metadataReader).bind()
+    }
+
+    private fun endpointFor(issuerCertificate: X509Certificate): Either<VerificationError, String> = either {
+        val issuerName = certificateMetadata { issuerCertificate.subjectX500Principal.name }.bind()
+        log.debug { "Checking certificateAuthorities for: $issuerName" }
+        val ocspUrl = certificateMetadata {
+            certificateAuthorities.firstOrNull {
+                log.debug { "Checking: ${it.dn}" }
+                X500Name(it.dn) == X500Name(issuerName)
+            }?.ocspUrl
+        }.bind()
+        ensureNotNull(ocspUrl) { VerificationError.OcspValidation("$issuerName not found in CA-list config.") }
     }
 
     internal fun validateNin(nin: String): Either<VerificationError, Unit> = either {
@@ -146,8 +173,8 @@ class OcspStatusService(
     internal fun validateOcspResponse(
         response: OCSPResp,
         requestNonce: Extension?,
-        ocspResponderCertificate: X509Certificate
-    ): Either<VerificationError, BasicOCSPResp> = either {
+        issuerCertificate: X509Certificate
+    ): Either<VerificationError, ValidatedOcspResponse> = either {
         val status = certificateMetadata { response.status }.bind()
         ensure(status == OCSPResponseStatus.SUCCESSFUL) {
             VerificationError.OcspValidation("OCSP request failed with status ${OCSPResponseStatus.getInstance(status)}")
@@ -159,37 +186,41 @@ class OcspStatusService(
             VerificationError.OcspValidation("OCSP response nonce failed to validate")
         }
         val certificates = certificateMetadata { basicResponse.certs }.bind()
-        verifyOCSPCerts(basicResponse, certificates, ocspResponderCertificate).bind()
+        verifyOCSPCerts(basicResponse, certificates, issuerCertificate).bind()
         val responses = certificateMetadata { basicResponse.responses }.bind()
         ensure(responses.size == 1) {
             VerificationError.OcspValidation("OCSP response included wrong number of status, expected one")
         }
-        basicResponse
+        ValidatedOcspResponse(basicResponse, responses.single())
     }
 
     private fun verifyOCSPCerts(
         basicOCSPResponse: BasicOCSPResp,
         certificates: Array<X509CertificateHolder>,
-        ocspResponderCertificate: X509Certificate
-    ): Either<VerificationError, Unit> {
-        val result: Either<VerificationError, Unit> = either {
-            val contentVerifierProviderBuilder = JcaContentVerifierProviderBuilder()
-            val verifier = if (certificates.isEmpty()) {
-                certificateMetadata { contentVerifierProviderBuilder.build(ocspResponderCertificate) }.bind()
-            } else {
-                val cert = certificates[0]
-                val provider = certificateMetadata { X500Name(ocspResponderCertificate.subjectX500Principal.name) }.bind()
-                verifyProvider(cert, provider).bind()
-                certificateMetadata { contentVerifierProviderBuilder.build(cert) }.bind()
-            }
-            val valid = certificateMetadata { basicOCSPResponse.isSignatureValid(verifier) }.bind()
-            ensure(valid) { VerificationError.OcspValidation("OCSP response failed to verify") }
-        }
-        return result.mapLeft {
-            VerificationError.OcspValidation(
-                "OCSP response validation failed",
-                it.cause ?: IllegalStateException(it.description)
-            )
+        issuerCertificate: X509Certificate
+    ): Either<VerificationError, Unit> = either {
+        val verifier = verifierForResponse(certificates, issuerCertificate).bind()
+        val valid = certificateMetadata { basicOCSPResponse.isSignatureValid(verifier) }.bind()
+        ensure(valid) { VerificationError.OcspValidation("OCSP response failed to verify") }
+    }.mapLeft {
+        VerificationError.OcspValidation(
+            "OCSP response validation failed",
+            it.cause ?: IllegalStateException(it.description)
+        )
+    }
+
+    private fun verifierForResponse(
+        certificates: Array<X509CertificateHolder>,
+        issuerCertificate: X509Certificate
+    ): Either<VerificationError, ContentVerifierProvider> = either {
+        val builder = JcaContentVerifierProviderBuilder()
+        if (certificates.isEmpty()) {
+            certificateMetadata { builder.build(issuerCertificate) }.bind()
+        } else {
+            val responderCertificate = certificates[0]
+            val issuerName = certificateMetadata { X500Name(issuerCertificate.subjectX500Principal.name) }.bind()
+            verifyProvider(responderCertificate, issuerName).bind()
+            certificateMetadata { builder.build(responderCertificate) }.bind()
         }
     }
 

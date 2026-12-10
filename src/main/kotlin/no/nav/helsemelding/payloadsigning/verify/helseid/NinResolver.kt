@@ -2,19 +2,14 @@ package no.nav.helsemelding.payloadsigning.verify.helseid
 
 import arrow.core.Either
 import arrow.core.raise.either
-import arrow.core.raise.ensureNotNull
-import io.github.oshai.kotlinlogging.KotlinLogging
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
-import no.nav.helsemelding.payloadsigning.verify.helseid.util.msgHeadNamespaceContext
+import no.nav.helsemelding.payloadsigning.verify.helseid.util.MsgHeadReader
+import no.nav.helsemelding.payloadsigning.verify.ocspstatus.CertificateInfo
+import no.nav.helsemelding.payloadsigning.verify.ocspstatus.CertificateMetadataReader.ClassifiedCertificate
 import no.nav.helsemelding.payloadsigning.verify.ocspstatus.OcspStatusService
 import org.w3c.dom.Document
 import java.security.cert.X509Certificate
 import java.time.Instant
-import java.time.ZoneId
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
-
-private val log = KotlinLogging.logger {}
 
 class NinResolver(
     private val tokenValidator: HelseIdTokenValidator = HelseIdTokenValidator(),
@@ -24,35 +19,23 @@ class NinResolver(
         return tokenValidator.getValidatedNin(token, messageGenerationDate)
     }
 
-    suspend fun resolve(document: Document, certificate: X509Certificate): Either<VerificationError, String?> = either {
+    suspend fun resolve(document: Document, certificate: X509Certificate): Either<VerificationError, String?> =
+        resolveWithOcsp(document) { ocspStatusService.getOCSPStatus(certificate) }
+
+    internal suspend fun resolveClassified(document: Document, certificate: ClassifiedCertificate): Either<VerificationError, String?> =
+        resolveWithOcsp(document) { ocspStatusService.getOCSPStatusFor(certificate) }
+
+    private suspend fun resolveWithOcsp(
+        document: Document,
+        lookup: suspend () -> Either<VerificationError, CertificateInfo>
+    ): Either<VerificationError, String?> = either {
         val token = tokenValidator.getHelseIdTokenFromDocument(document).bind()
 
         val nin = token?.let {
-            val date = parseDateOrThrow(extractGeneratedDate(document).bind()).bind()
+            val date = MsgHeadReader.readGenerationTime(document).bind()
             tokenValidator.getValidatedNin(it, date).bind()
         }
 
-        nin ?: ocspStatusService.getOCSPStatus(certificate).bind().nin
-    }
-
-    private fun extractGeneratedDate(document: Document): Either<VerificationError, String?> =
-        Either.catch {
-            val ns = msgHeadNamespaceContext.getNamespaceURI("mh")
-            ns?.let { document.getElementsByTagNameNS(it, "GenDate").item(0)?.textContent }
-        }.mapLeft { VerificationError.HelseId(it.message ?: "Failed to extract GenDate", it) }
-
-    private fun parseDateOrThrow(date: String?): Either<VerificationError, Instant> = either {
-        ensureNotNull(date) { VerificationError.HelseId("GenDate element missing or empty in document") }
-        log.debug { "Timestamp string to be parsed: <$date>" }
-        Either.catch { ZonedDateTime.parse(date).toInstant() }.fold(
-            ifLeft = {
-                Either.catch {
-                    java.time.LocalDateTime.parse(date, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-                        .atZone(ZoneId.of("Europe/Oslo"))
-                        .toInstant()
-                }.mapLeft { VerificationError.HelseId(it.message ?: "Invalid GenDate", it) }
-            },
-            ifRight = { Either.Right(it) }
-        ).bind()
+        nin ?: lookup().bind().nin
     }
 }

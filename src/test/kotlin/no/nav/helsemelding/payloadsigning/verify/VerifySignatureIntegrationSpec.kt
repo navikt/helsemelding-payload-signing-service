@@ -17,8 +17,10 @@ import io.mockk.every
 import io.mockk.mockk
 import no.nav.helsemelding.payloadsigning.verify.crypto.SignatureValidator
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
+import no.nav.helsemelding.payloadsigning.verify.error.toPayloadError
 import no.nav.helsemelding.payloadsigning.verify.model.model.ErrorCode
 import no.nav.helsemelding.payloadsigning.verify.model.model.IncomingPayloadResponse
+import no.nav.helsemelding.payloadsigning.verify.model.model.PayloadError
 import no.nav.helsemelding.payloadsigning.verify.ocspstatus.OcspStatusService
 import no.nav.helsemelding.payloadsigning.verify.testutils.AZURE_AD_AUTH
 import no.nav.helsemelding.payloadsigning.verify.testutils.PayloadTestBase
@@ -34,6 +36,21 @@ class VerifySignatureIntegrationSpec : PayloadTestBase({
     )
 
     afterSpec { mockOAuth2Server.shutdown() }
+
+    "verification error mapping preserves descriptions and reserves UNKNOWN for unexpected errors" {
+        listOf(
+            VerificationError.Xml("Malformed XML") to ErrorCode.SIGNATURE_VERIFICATION_FAILURE,
+            VerificationError.Signature("Invalid signature") to ErrorCode.SIGNATURE_VERIFICATION_FAILURE,
+            VerificationError.Certificate("Invalid certificate") to ErrorCode.SIGNATURE_VERIFICATION_FAILURE,
+            VerificationError.Crl("Invalid CRL") to ErrorCode.SIGNATURE_VERIFICATION_FAILURE,
+            VerificationError.HelseId("Invalid token") to ErrorCode.SIGNATURE_VERIFICATION_FAILURE,
+            VerificationError.OcspValidation("Invalid OCSP response") to ErrorCode.SIGNATURE_VERIFICATION_FAILURE,
+            VerificationError.OcspUnavailable("OCSP unavailable") to ErrorCode.SIGNATURE_VERIFICATION_FAILURE,
+            VerificationError.Unexpected("Unexpected failure") to ErrorCode.UNKNOWN
+        ).forEach { (error, code) ->
+            error.toPayloadError() shouldBe PayloadError(code, error.description)
+        }
+    }
 
     "Malformed incoming XML retains the parser description and UNKNOWN envelope" {
         testApp {
@@ -184,7 +201,7 @@ class VerifySignatureIntegrationSpec : PayloadTestBase({
 
     "Payload endpoint with an invalid signature should return bad request with proper error message" {
         val signatureValidator = mockk<SignatureValidator>()
-        every { signatureValidator.validate(any()) } returns Either.Left(VerificationError.Signature("Invalid Signature!"))
+        every { signatureValidator.verifyAndGetCertificate(any()) } returns Either.Left(VerificationError.Signature("Invalid Signature!"))
         val request = baseRequest()
 
         testApp(signatureValidator) {

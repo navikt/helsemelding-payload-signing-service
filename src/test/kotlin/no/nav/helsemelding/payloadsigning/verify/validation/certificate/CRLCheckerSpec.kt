@@ -15,22 +15,28 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
+import io.mockk.verify
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import no.nav.helsemelding.payloadsigning.keystore.KeyStoreManager
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.testutils.CRLTestFactory
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.testutils.TestUtil.Companion.createInMemoryKeyStoreConfigMock
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.CRLReason
+import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.math.BigInteger
 import java.security.cert.X509CRL
 import java.security.cert.X509CRLEntry
 import java.security.cert.X509Certificate
+import java.time.Clock
 import java.time.Instant
+import java.time.ZoneOffset
 import java.util.Date
 import javax.security.auth.x500.X500Principal
 import kotlin.time.Duration.Companion.milliseconds
@@ -185,7 +191,7 @@ class CRLCheckerSpec : StringSpec({
         every { getRevokedCertificate(any<BigInteger>()) } returns null
     }
 
-    fun checker(retriever: CRLRetriever, vararg names: String): CRLChecker {
+    fun checker(retriever: CRLRetriever, vararg names: String, clock: Clock = Clock.systemUTC()): CRLChecker {
         val certificates = names.map { name ->
             mockk<X509Certificate> {
                 every { subjectX500Principal } returns X500Principal(name)
@@ -196,7 +202,7 @@ class CRLCheckerSpec : StringSpec({
             every { getTrustedRootCerts() } returns certificates
             every { getIntermediateCerts() } returns emptySet()
         }
-        return CRLChecker(retriever, trustStore)
+        return CRLChecker(retriever, trustStore, BouncyCastleProvider(), clock)
     }
 
     "one invalid initial issuer does not disable a healthy issuer or trigger reinitialization" {
@@ -211,7 +217,7 @@ class CRLCheckerSpec : StringSpec({
         checker.getCRLRevocationInfo(issuerCnOnly, serial) shouldBe Either.Right(Unit)
         val failure = checker.getCRLRevocationInfo(badIssuer, serial).shouldBeLeft()
         failure.shouldBeInstanceOf<VerificationError.Crl>()
-        bad.validationError shouldBe failure
+        checker.getCRLRevocationInfo(badIssuer, serial).shouldBeLeft(failure)
         checker.getCRLRevocationInfo(issuerCnOnly, serial) shouldBe Either.Right(Unit)
         coVerify(exactly = 1) { retriever.updateAllCRLs() }
         coVerify(exactly = 0) { retriever.updateCRL(any()) }
@@ -226,10 +232,10 @@ class CRLCheckerSpec : StringSpec({
             coEvery { updateCRL("url") } returns Either.Left(VerificationError.Crl("unavailable"))
         }
 
-        checker(retriever, issuerCnOnly).getCRLRevocationInfo(issuerCnOnly, serial) shouldBe Either.Right(Unit)
-        entry.file shouldBe cached
-        entry.updated shouldBe updated
-        entry.validationError shouldBe null
+        val checker = checker(retriever, issuerCnOnly)
+        repeat(2) { checker.getCRLRevocationInfo(issuerCnOnly, serial).shouldBeRight(Unit) }
+        verify(exactly = 2) { cached.getRevokedCertificate(serial) }
+        coVerify(exactly = 2) { retriever.updateCRL("url") }
     }
 
     "a downloaded CRL replaces no cache state until validation succeeds" {
@@ -241,10 +247,10 @@ class CRLCheckerSpec : StringSpec({
             coEvery { updateCRL("url") } returns Either.Right(file("CN=Wrong"))
         }
 
-        checker(retriever, issuerCnOnly).getCRLRevocationInfo(issuerCnOnly, serial) shouldBe Either.Right(Unit)
-        entry.file shouldBe cached
-        entry.updated shouldBe updated
-        entry.validationError shouldBe null
+        val checker = checker(retriever, issuerCnOnly)
+        repeat(2) { checker.getCRLRevocationInfo(issuerCnOnly, serial).shouldBeRight(Unit) }
+        verify(exactly = 2) { cached.getRevokedCertificate(serial) }
+        coVerify(exactly = 2) { retriever.updateCRL("url") }
     }
 
     "failed refresh cannot make an expired cached file usable" {
@@ -258,7 +264,7 @@ class CRLCheckerSpec : StringSpec({
         val result = checker(retriever, issuerCnOnly).getCRLRevocationInfo(issuerCnOnly, serial)
         result.shouldBeLeft().shouldBeInstanceOf<VerificationError.Crl>().description
             .startsWith("CRL for $issuerCnOnly has expired") shouldBe true
-        entry.file shouldBe expired
+        verify(exactly = 0) { expired.getRevokedCertificate(serial) }
     }
 
     "successful refresh clears a cached validation error" {
@@ -269,9 +275,28 @@ class CRLCheckerSpec : StringSpec({
             coEvery { updateCRL("url") } returns Either.Right(fresh)
         }
 
-        checker(retriever, issuerCnOnly).getCRLRevocationInfo(issuerCnOnly, serial) shouldBe Either.Right(Unit)
-        entry.file shouldBe fresh
-        entry.validationError shouldBe null
+        val checker = checker(retriever, issuerCnOnly)
+        repeat(2) { checker.getCRLRevocationInfo(issuerCnOnly, serial).shouldBeRight(Unit) }
+        verify(exactly = 2) { fresh.getRevokedCertificate(serial) }
+        coVerify(exactly = 1) { retriever.updateCRL("url") }
+    }
+
+    "CRL refresh starts at the exact age limit while the exact validity endpoints are accepted" {
+        val now = Instant.parse("2026-01-01T00:00:00Z")
+        val crl = file(expires = now)
+        every { crl.thisUpdate } returns Date.from(now)
+
+        for (ageInMs in listOf(3_599_999L, 3_600_000L)) {
+            val entry = CRL(X500Name(issuerCnOnly), "url", crl, now.minusMillis(ageInMs))
+            val retriever = mockk<CRLRetriever> {
+                coEvery { updateAllCRLs() } returns listOf(entry)
+                coEvery { updateCRL("url") } returns Either.Left(VerificationError.Crl("unavailable"))
+            }
+            val checker = checker(retriever, issuerCnOnly, clock = Clock.fixed(now, ZoneOffset.UTC))
+
+            checker.getCRLRevocationInfo(issuerCnOnly, serial).shouldBeRight(Unit)
+            coVerify(exactly = if (ageInMs == 3_600_000L) 1 else 0) { retriever.updateCRL("url") }
+        }
     }
 
     "hold and other revocations retain different classifications" {
@@ -315,6 +340,37 @@ class CRLCheckerSpec : StringSpec({
         coVerify(exactly = 1) { retriever.updateCRL("url") }
     }
 
+    "a blocked refresh for one issuer does not block another issuer" {
+        val issuerA = "CN=Issuer A"
+        val issuerB = "CN=Issuer B"
+        val enteredA = CompletableDeferred<Unit>()
+        val releaseA = CompletableDeferred<Unit>()
+        val retriever = mockk<CRLRetriever> {
+            coEvery { updateAllCRLs() } returns listOf(CRL(X500Name(issuerA), "a", null), CRL(X500Name(issuerB), "b", null))
+            coEvery { updateCRL("a") } coAnswers {
+                enteredA.complete(Unit)
+                releaseA.await()
+                Either.Right(file(issuerA))
+            }
+            coEvery { updateCRL("b") } answers { Either.Right(file(issuerB)) }
+        }
+        val checker = checker(retriever, issuerA, issuerB)
+
+        coroutineScope {
+            val lookupA = async { checker.getCRLRevocationInfo(issuerA, serial) }
+            try {
+                withTimeout(5_000) {
+                    enteredA.await()
+                    checker.getCRLRevocationInfo(issuerB, serial).shouldBeRight(Unit)
+                    lookupA.isCompleted shouldBe false
+                }
+            } finally {
+                releaseA.complete(Unit)
+            }
+            lookupA.await().shouldBeRight(Unit)
+        }
+    }
+
     "cancellation during initialization escapes and does not cache a miss" {
         val retriever = mockk<CRLRetriever> {
             coEvery { updateAllCRLs() } throws CancellationException("cancelled")
@@ -338,9 +394,9 @@ class CRLCheckerSpec : StringSpec({
         val checker = checker(retriever, issuerCnOnly)
 
         shouldThrow<CancellationException> { checker.getCRLRevocationInfo(issuerCnOnly, serial) }
-        entry.file shouldBe cached
-        entry.updated shouldBe updated
-        coEvery { retriever.updateCRL("url") } returns Either.Right(file())
+        coEvery { retriever.updateCRL("url") } returns Either.Left(VerificationError.Crl("unavailable"))
         checker.getCRLRevocationInfo(issuerCnOnly, serial) shouldBe Either.Right(Unit)
+        coVerify(exactly = 2) { retriever.updateCRL("url") }
+        verify(exactly = 1) { cached.getRevokedCertificate(serial) }
     }
 })

@@ -5,7 +5,7 @@ import arrow.core.flatMap
 import arrow.core.getOrElse
 import arrow.core.raise.either
 import io.github.oshai.kotlinlogging.KotlinLogging
-import no.nav.helsemelding.payloadsigning.verify.util.isSelfSigned
+import no.nav.helsemelding.payloadsigning.verify.util.isSelfIssued
 import org.bouncycastle.cert.X509CertificateHolder
 import org.bouncycastle.cert.jcajce.JcaX509CertificateHolder
 import org.bouncycastle.jce.provider.BouncyCastleProvider
@@ -95,13 +95,13 @@ class KeyStoreManager(private vararg val keyStoreConfig: KeyStoreConfig) {
     }
 
     fun getTrustedRootCerts(): Set<X509Certificate> {
-        return getPublicCertificates().values.filter { isSelfSigned(it) }.toSet().onEach {
+        return getPublicCertificates().values.filter { isSelfIssued(it) }.toSet().onEach {
             log.info { "Loaded root certificate: <${it.serialNumber.toString(16)}> <${it.subjectX500Principal.name}> <${it.issuerX500Principal}>" }
         }
     }
 
     fun getIntermediateCerts(): Set<X509Certificate> {
-        return getPublicCertificates().values.filter { !isSelfSigned(it) }.toSet().onEach {
+        return getPublicCertificates().values.filterNot { isSelfIssued(it) }.toSet().onEach {
             log.info { "Loaded intermediate certificate: <${it.serialNumber.toString(16)}> <${it.subjectX500Principal.name}> <${it.issuerX500Principal}>" }
         }
     }

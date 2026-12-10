@@ -9,6 +9,7 @@ import io.mockk.every
 import io.mockk.mockk
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import no.nav.helsemelding.payloadsigning.verify.util.createDocument
+import no.nav.helsemelding.payloadsigning.verify.util.retrievePublicX509Certificate
 import no.nav.helsemelding.payloadsigning.verify.util.retrieveSignatureElement
 import org.apache.xml.security.signature.MissingResourceFailureException
 import org.apache.xml.security.signature.XMLSignature
@@ -22,6 +23,7 @@ class SignatureValidatorSpec : StringSpec({
             .getResourceAsStream("payload.xml")!!
         val document = createDocument(inputStream).retrieveSignatureElement().shouldBeRight()
         validator.validate(document).shouldBeRight(Unit)
+        validator.verifyAndGetCertificate(document).shouldBeRight(document.retrievePublicX509Certificate().shouldBeRight())
     }
 
     "A false signature check is a typed signature rejection" {

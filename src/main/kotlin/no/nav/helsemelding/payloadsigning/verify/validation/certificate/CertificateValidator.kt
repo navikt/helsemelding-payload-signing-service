@@ -6,7 +6,7 @@ import arrow.core.raise.ensure
 import no.nav.helsemelding.payloadsigning.config
 import no.nav.helsemelding.payloadsigning.keystore.KeyStoreManager
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
-import no.nav.helsemelding.payloadsigning.verify.util.isSelfSigned
+import no.nav.helsemelding.payloadsigning.verify.util.isSelfIssued
 import org.bouncycastle.asn1.x509.CRLDistPoint
 import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
@@ -36,10 +36,10 @@ class CertificateValidator(
     private val intermediateCertificates: Set<X509Certificate> = trustStore.getIntermediateCerts()
 
     suspend fun validateCertificate(certificate: X509Certificate): Either<VerificationError, Unit> = either {
-        val selfSigned = Either.catch { isSelfSigned(certificate) }
+        val selfIssued = Either.catch { isSelfIssued(certificate) }
             .mapLeft { VerificationError.Unexpected(it.message ?: "Could not read certificate issuer", it) }
             .bind()
-        ensure(!selfSigned) {
+        ensure(!selfIssued) {
             VerificationError.Certificate("Certificate is self-signed")
         }
         checkValidityAt(certificate, Instant.now()).bind()
@@ -49,20 +49,7 @@ class CertificateValidator(
 
     fun checkCertificateAgainstTrustedCa(certificate: X509Certificate): Either<VerificationError, Unit> = either {
         val (builder, pkixParams) = Either.catch {
-            val selector = X509CertSelector()
-            selector.certificate = certificate
-            val trustAnchors = trustedRootCertificates.map {
-                TrustAnchor(it, null)
-            }.toSet()
-
-            val params = PKIXBuilderParameters(trustAnchors, selector)
-            params.isRevocationEnabled = false
-            params.date = Date.from(Instant.now())
-
-            val intermediateCertStore =
-                CertStore.getInstance("Collection", CollectionCertStoreParameters(intermediateCertificates), provider)
-            params.addCertStore(intermediateCertStore)
-
+            val params = pkixParameters(certificate)
             CertPathBuilder.getInstance("PKIX", provider) to params
         }.mapLeft { VerificationError.Unexpected(it.message ?: "Could not initialize certificate validation", it) }
             .bind()
@@ -77,6 +64,16 @@ class CertificateValidator(
                     else -> VerificationError.Unexpected(cause.message ?: "Certificate validation failed", cause)
                 }
             }.bind()
+    }
+
+    private fun pkixParameters(certificate: X509Certificate): PKIXBuilderParameters {
+        val selector = X509CertSelector().apply { this.certificate = certificate }
+        val trustAnchors = trustedRootCertificates.map { TrustAnchor(it, null) }.toSet()
+        val params = PKIXBuilderParameters(trustAnchors, selector)
+        params.isRevocationEnabled = false
+        params.date = Date.from(Instant.now())
+        params.addCertStore(CertStore.getInstance("Collection", CollectionCertStoreParameters(intermediateCertificates), provider))
+        return params
     }
 
     fun checkValidityAt(certificate: X509Certificate, instant: Instant): Either<VerificationError, Unit> =
@@ -98,16 +95,19 @@ class CertificateValidator(
 
     suspend fun checkCRL(certificate: X509Certificate): Either<VerificationError, Unit> =
         crlChecker.getCRLRevocationInfo(certificate.issuerX500Principal.name, certificate.serialNumber).onLeft { failure ->
-            if (failure !is VerificationError.Certificate) {
-                val distributionPoint = Either.catch {
-                    val crlDistributionPoint = certificate.getExtensionValue(Extension.cRLDistributionPoints.toString())
-                    CRLDistPoint.getInstance(JcaX509ExtensionUtils.parseExtensionValue(crlDistributionPoint))
-                }.getOrNull()
-                if (distributionPoint != null) {
-                    logger.warn("CRL check for $distributionPoint failed")
-                } else {
-                    logger.warn("CRL check failed for certificate <${certificate.serialNumber.toString(16)}>")
-                }
-            }
+            logCrlFailure(certificate, failure)
         }
+
+    private fun logCrlFailure(certificate: X509Certificate, failure: VerificationError) {
+        if (failure is VerificationError.Certificate) return
+        val distributionPoint = Either.catch {
+            val crlDistributionPoint = certificate.getExtensionValue(Extension.cRLDistributionPoints.toString())
+            CRLDistPoint.getInstance(JcaX509ExtensionUtils.parseExtensionValue(crlDistributionPoint))
+        }.getOrNull()
+        if (distributionPoint != null) {
+            logger.warn("CRL check for $distributionPoint failed")
+        } else {
+            logger.warn("CRL check failed for certificate <${certificate.serialNumber.toString(16)}>")
+        }
+    }
 }

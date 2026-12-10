@@ -8,6 +8,7 @@ import no.nav.helsemelding.payloadsigning.verify.util.retrievePublicX509Certific
 import org.apache.xml.security.Init
 import org.apache.xml.security.signature.MissingResourceFailureException
 import org.apache.xml.security.signature.XMLSignature
+import java.security.cert.X509Certificate
 
 class SignatureValidator {
     init {
@@ -15,7 +16,10 @@ class SignatureValidator {
         Init.init()
     }
 
-    fun validate(xmlSignature: XMLSignature): Either<VerificationError, Unit> = either {
+    fun validate(xmlSignature: XMLSignature): Either<VerificationError, Unit> =
+        verifyAndGetCertificate(xmlSignature).map { }
+
+    internal fun verifyAndGetCertificate(xmlSignature: XMLSignature): Either<VerificationError, X509Certificate> = either {
         val certificate = xmlSignature.retrievePublicX509Certificate().bind()
         val valid = Either.catch { xmlSignature.checkSignatureValue(certificate) }
             .mapLeft {
@@ -25,5 +29,6 @@ class SignatureValidator {
                 }
             }.bind()
         ensure(valid) { VerificationError.Signature("Invalid Signature!") }
+        certificate
     }
 }

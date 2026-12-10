@@ -5,9 +5,13 @@ import arrow.core.raise.either
 import arrow.core.raise.ensure
 import com.nimbusds.jose.JOSEObjectType
 import com.nimbusds.jose.JWSAlgorithm
+import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.JWSVerifier
 import com.nimbusds.jose.crypto.ECDSAVerifier
+import com.nimbusds.jose.crypto.MACVerifier
 import com.nimbusds.jose.crypto.RSASSAVerifier
 import com.nimbusds.jose.jwk.ECKey
+import com.nimbusds.jose.jwk.JWK
 import com.nimbusds.jose.jwk.JWKMatcher
 import com.nimbusds.jose.jwk.JWKSelector
 import com.nimbusds.jose.jwk.KeyUse
@@ -23,9 +27,8 @@ import com.nimbusds.jwt.SignedJWT
 import io.github.oshai.kotlinlogging.KotlinLogging
 import no.nav.helsemelding.payloadsigning.config
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
+import no.nav.helsemelding.payloadsigning.verify.helseid.util.MsgHeadReader
 import no.nav.helsemelding.payloadsigning.verify.helseid.util.OpenIdConfigProvider
-import no.nav.helsemelding.payloadsigning.verify.helseid.util.XPathEvaluator
-import no.nav.helsemelding.payloadsigning.verify.helseid.util.msgHeadNamespaceContext
 import org.w3c.dom.Document
 import java.net.URL
 import java.text.ParseException
@@ -47,13 +50,6 @@ class HelseIdTokenValidator(
         .create<SecurityContext>(jwksUrl).build()
 ) {
 
-    private val helseIdTokenXPath = """
-        /mh:MsgHead/mh:Document/mh:RefDoc
-            [mh:MsgType/@V = 'A']
-            [mh:MimeType/text() = 'application/jwt' or mh:MimeType/text() = 'application/json']
-        /mh:Content/bas:Base64Container
-    """.trimIndent()
-
     fun checkJwksConnection() {
         log.info { "Checking HelseID JWKS connection to $jwksUrl" }
         check(
@@ -70,9 +66,10 @@ class HelseIdTokenValidator(
         val jwt = parseSignedJwt(base64Token).bind()
         validateHeader(jwt).bind()
         val generationDate = helseIdAttempt { Date.from(messageGenerationDate) }.bind()
-        validateClaims(jwt, generationDate).bind()
+        val claims = helseIdAttempt("Failed to parse claims") { jwt.jwtClaimsSet }.bind()
+        validateClaims(claims, generationDate).bind()
         jwt.verify(helseIdJwkSource).bind()
-        extractNin(jwt).bind()
+        extractNin(claims).bind()
     }
 
     fun getNin(base64Token: String): Either<VerificationError, String?> = either {
@@ -81,14 +78,8 @@ class HelseIdTokenValidator(
 
     fun getNin(signedJwt: SignedJWT): Either<VerificationError, String?> = extractNin(signedJwt)
 
-    fun getHelseIdTokenFromDocument(document: Document): Either<VerificationError, String?> = either {
-        val nodes = XPathEvaluator.nodesAt(document, msgHeadNamespaceContext, helseIdTokenXPath).bind()
-        when (nodes.size) {
-            0 -> null
-            1 -> XPathEvaluator.stringAt(nodes[0], msgHeadNamespaceContext, "text()").bind()
-            else -> raise(VerificationError.HelseId("unable to determine which of the ${nodes.size} attachments that is HelseID-token"))
-        }
-    }
+    fun getHelseIdTokenFromDocument(document: Document): Either<VerificationError, String?> =
+        MsgHeadReader.readToken(document)
 
     private fun parseSignedJwt(base64Token: String): Either<VerificationError, SignedJWT> = either {
         val compactToken = if ('.' in base64Token) {
@@ -110,31 +101,18 @@ class HelseIdTokenValidator(
         }
     }
 
-    private fun validateClaims(jwt: SignedJWT, messageGenerationDate: Date): Either<VerificationError, Unit> = either {
-        val claims = helseIdAttempt("Failed to parse claims") { jwt.jwtClaimsSet }.bind()
+    private fun validateClaims(claims: JWTClaimsSet, messageGenerationDate: Date): Either<VerificationError, Unit> = either {
         validateTimestamps(claims, messageGenerationDate).bind()
         ensure(claims.issuer == issuer) { VerificationError.HelseId("Invalid issuer ${claims.issuer}") }
         validateEssentialClaims(claims).bind()
     }
 
     private fun validateTimestamps(claims: JWTClaimsSet, messageGenerationDate: Date): Either<VerificationError, Unit> = either {
+        val issueTime = claims.issueTime
         log.debug {
-            "Message generation date: $messageGenerationDate, iat: ${claims.issueTime}, exp: ${claims.expirationTime}, nbf: ${claims.notBeforeTime}, at: ${authTime(claims)}, allowed clock skew: $allowedClockSkewInMs, allowed message generation gap: $allowedMessageGenerationGapInMs"
+            "Message generation date: $messageGenerationDate, iat: $issueTime, exp: ${claims.expirationTime}, nbf: ${claims.notBeforeTime}, at: ${authTime(claims)}, allowed clock skew: $allowedClockSkewInMs, allowed message generation gap: $allowedMessageGenerationGapInMs"
         }
-        claims.issueTime?.let { iat ->
-            ensure(messageGenerationDate.time >= iat.time - allowedClockSkewInMs) {
-                VerificationError.HelseId("${timePrefix(messageGenerationDate)} is before issued time ${timePrefix(iat)}")
-            }
-        }
-        claims.issueTime?.let { iat ->
-            ensure(messageGenerationDate.time <= iat.time + allowedClockSkewInMs + allowedMessageGenerationGapInMs) {
-                VerificationError.HelseId(
-                    "Message generation time ${timePrefix(messageGenerationDate)}" +
-                        " should be within ${allowedMessageGenerationGapInMs / 1000} seconds after" +
-                        " token issued time ${timePrefix(iat)}"
-                )
-            }
-        }
+        issueTime?.let { validateIssueWindow(it, messageGenerationDate).bind() }
         claims.expirationTime?.let { exp ->
             ensure(messageGenerationDate.time <= exp.time + allowedClockSkewInMs) {
                 VerificationError.HelseId("${timePrefix(messageGenerationDate)} is after expiry time ${timePrefix(exp)}")
@@ -149,6 +127,19 @@ class HelseIdTokenValidator(
             ensure(messageGenerationDate.time >= at.time - allowedClockSkewInMs) {
                 VerificationError.HelseId("${timePrefix(messageGenerationDate)} is before auth-time ${timePrefix(at)}")
             }
+        }
+    }
+
+    private fun validateIssueWindow(issueTime: Date, messageGenerationDate: Date): Either<VerificationError, Unit> = either {
+        ensure(messageGenerationDate.time >= issueTime.time - allowedClockSkewInMs) {
+            VerificationError.HelseId("${timePrefix(messageGenerationDate)} is before issued time ${timePrefix(issueTime)}")
+        }
+        ensure(messageGenerationDate.time <= issueTime.time + allowedClockSkewInMs + allowedMessageGenerationGapInMs) {
+            VerificationError.HelseId(
+                "Message generation time ${timePrefix(messageGenerationDate)}" +
+                    " should be within ${allowedMessageGenerationGapInMs / 1000} seconds after" +
+                    " token issued time ${timePrefix(issueTime)}"
+            )
         }
     }
 
@@ -171,8 +162,11 @@ class HelseIdTokenValidator(
 
     private fun extractNin(jwt: SignedJWT): Either<VerificationError, String?> = either {
         val claims = helseIdAttempt { jwt.jwtClaimsSet }.bind()
-        getString(claims, PID_CLAIM).bind()
+        extractNin(claims).bind()
     }
+
+    private fun extractNin(claims: JWTClaimsSet): Either<VerificationError, String?> =
+        getString(claims, PID_CLAIM)
 
     private fun authTime(claims: JWTClaimsSet): Date? =
         (claims.getClaim("auth_time") as? Number)?.let { Date(it.toLong()) }
@@ -228,27 +222,25 @@ private fun <T> helseIdAttempt(description: String? = null, block: () -> T): Eit
     Either.catch(block).mapLeft { VerificationError.HelseId(description ?: it.message ?: "HelseID validation failed", it) }
 
 fun SignedJWT.verify(jwkSource: JWKSource<SecurityContext>): Either<VerificationError, Boolean> = either {
-    val keys = helseIdAttempt {
-        jwkSource.get(
-            JWKSelector(
-                JWKMatcher.Builder()
-                    .x509CertSHA256Thumbprint(this@verify.header.x509CertSHA256Thumbprint)
-                    .keyID(this@verify.header.keyID)
-                    .keyUse(KeyUse.SIGNATURE)
-                    .build()
-            ),
-            SimpleSecurityContext()
-        )
-    }.bind()
+    val keys = helseIdAttempt { jwkSource.get(selectorFor(header), SimpleSecurityContext()) }.bind()
     val jwk = keys.firstOrNull() ?: return@either false
     helseIdAttempt {
-        this@verify.verify(
-            when (jwk) {
-                is RSAKey -> RSASSAVerifier(jwk.toRSAPublicKey())
-                is ECKey -> ECDSAVerifier(jwk.toECPublicKey())
-                is OctetSequenceKey -> com.nimbusds.jose.crypto.MACVerifier(jwk.toByteArray())
-                else -> return@helseIdAttempt false
-            }
-        )
+        val verifier = verifierFor(jwk) ?: return@helseIdAttempt false
+        this@verify.verify(verifier)
     }.bind()
+}
+
+private fun selectorFor(header: JWSHeader): JWKSelector = JWKSelector(
+    JWKMatcher.Builder()
+        .x509CertSHA256Thumbprint(header.x509CertSHA256Thumbprint)
+        .keyID(header.keyID)
+        .keyUse(KeyUse.SIGNATURE)
+        .build()
+)
+
+private fun verifierFor(key: JWK): JWSVerifier? = when (key) {
+    is RSAKey -> RSASSAVerifier(key.toRSAPublicKey())
+    is ECKey -> ECDSAVerifier(key.toECPublicKey())
+    is OctetSequenceKey -> MACVerifier(key.toByteArray())
+    else -> null
 }

@@ -3,6 +3,7 @@ package no.nav.helsemelding.payloadsigning.verify.ocspstatus
 import arrow.core.Either
 import arrow.core.flatMap
 import io.kotest.assertions.arrow.core.shouldBeLeft
+import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -71,6 +72,15 @@ class CertificateMetadataReaderSpec : StringSpec({
     "a policy OID not in the business list is personal" {
         val cert = certificateWithPolicy("O=Test Org", "1.2.3.4.5.6.7.8.9")
         reader.typeOf(cert) shouldBe Either.Right(CertificateType.PERSONAL)
+    }
+
+    "a classified certificate is reclassified when the next reader has a different business policy" {
+        val certificate = certificateWithPolicy("O=Test Org", NAV_TEST_BUSINESS_POLICY_OID)
+        val otherReader = testMetadataReader(policyOids = listOf("1.2.3.4"))
+        val classified = reader.classify(certificate).shouldBeRight()
+
+        classified.typeFor(reader).shouldBeRight(CertificateType.BUSINESS)
+        classified.typeFor(otherReader).shouldBeRight(CertificateType.PERSONAL)
     }
 
     "one matching unqualified policy among multiple policies is sufficient" {

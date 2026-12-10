@@ -67,21 +67,22 @@ class NinResolverSpec : StringSpec({
             .shouldBeLeft(VerificationError.HelseId("Token does not contain required audience"))
     }
 
-    "parseDateOrThrow interprets zoneless GenDate as Europe-Oslo regardless of system default timezone" {
+    "the first matching descendant GenDate is interpreted in Oslo when it has no zone" {
         val defaultTimeZone = TimeZone.getDefault()
         val zonelessDate = "2024-06-15T10:00:00"
         val expectedInstant = LocalDateTime.parse(zonelessDate).atZone(ZoneId.of("Europe/Oslo")).toInstant()
 
-        val method = NinResolver::class.java.getDeclaredMethod("parseDateOrThrow", String::class.java)
-        method.isAccessible = true
-
         try {
             TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
+            val tokens = mockk<HelseIdTokenValidator>()
+            every { tokens.getHelseIdTokenFromDocument(any()) } returns Either.Right("token")
+            every { tokens.getValidatedNin("token", expectedInstant) } returns Either.Right("pid")
+            val ns = msgHeadNamespaceContext.getNamespaceURI("mh")
+            val doc = XMLUtil.createDocument(
+                """<MsgHead xmlns="$ns"><Nested><GenDate>$zonelessDate</GenDate></Nested><GenDate>wrong</GenDate></MsgHead>"""
+            )
 
-            val resolver = NinResolver(validator, mockk())
-            val actualInstant = method.invoke(resolver, zonelessDate) as Either<VerificationError, Instant>
-
-            actualInstant.shouldBeRight(expectedInstant)
+            NinResolver(tokens, mockk()).resolve(doc, mockk()).shouldBeRight("pid")
         } finally {
             TimeZone.setDefault(defaultTimeZone)
         }

@@ -8,10 +8,12 @@ import com.nimbusds.jose.JWSVerifier
 import com.nimbusds.jose.crypto.ECDSAVerifier
 import com.nimbusds.jose.crypto.RSASSAVerifier
 import com.nimbusds.jose.crypto.factories.DefaultJWSVerifierFactory
+import com.nimbusds.jose.jwk.Curve
 import com.nimbusds.jose.jwk.JWK
 import com.nimbusds.jose.jwk.JWKSelector
 import com.nimbusds.jose.jwk.JWKSet
 import com.nimbusds.jose.jwk.KeyUse
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator
 import com.nimbusds.jose.jwk.gen.OctetSequenceKeyGenerator
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
 import com.nimbusds.jose.jwk.source.JWKSource
@@ -30,6 +32,8 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.mockk.mockk
+import no.nav.helsemelding.payloadsigning.config
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import no.nav.helsemelding.payloadsigning.verify.helseid.testutils.HelseIDCreator
 import no.nav.helsemelding.payloadsigning.verify.helseid.testutils.ResourceUtil
@@ -236,6 +240,21 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
         failure.description shouldContain "token issued time"
     }
 
+    "issue-time window includes both endpoints and its lower-bound failure takes priority over nbf" {
+        val token = helseIDCreator.getToken(alias = "docsigner", pid = "01010000110")
+        val issueTime = SignedJWT.parse(token).jwtClaimsSet.issueTime.toInstant()
+        val settings = config().helseId
+        val lower = issueTime.minusMillis(settings.allowedClockSkewInMs)
+        val upper = issueTime.plusMillis(settings.allowedClockSkewInMs).plusMillis(settings.allowedMessageGenerationGapInMs)
+
+        validator.getValidatedNin(token, lower).shouldBeRight("01010000110")
+        validator.getValidatedNin(token, upper).shouldBeRight("01010000110")
+        validator.getValidatedNin(token, lower.minusMillis(1)).shouldBeLeft()
+            .shouldBeInstanceOf<VerificationError.HelseId>().description shouldContain "is before issued time"
+        validator.getValidatedNin(token, upper.plusMillis(1)).shouldBeLeft()
+            .shouldBeInstanceOf<VerificationError.HelseId>().description shouldContain "token issued time"
+    }
+
     "validate helseID error timestamps are always formatted in Europe-Oslo timezone" {
         val defaultTimeZone = TimeZone.getDefault()
         val osloAbbreviation = DateTimeFormatter
@@ -272,7 +291,9 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
         val token = helseIDCreator.getToken(alias = "docsigner", pid = expectedPid)
         val messageTime = SignedJWT.parse(token).jwtClaimsSet.issueTime.toInstant()
 
-        validator.getValidatedNin(token, messageTime) shouldBe Either.Right(expectedPid)
+        validator.getValidatedNin(token, messageTime).shouldBeRight(expectedPid)
+        val wrappedToken = Base64.getEncoder().encodeToString(token.toByteArray())
+        validator.getValidatedNin(wrappedToken, messageTime).shouldBeRight(expectedPid)
     }
 
     "false signature verification remains ignored by validated lookup" {
@@ -302,6 +323,33 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
 
         jwt.verify(source) shouldBe Either.Right(false)
         validator.getValidatedNin(token, jwt.jwtClaimsSet.issueTime.toInstant()) shouldBe Either.Right("01010000110")
+    }
+
+    "signature key selection keeps the header filters and verifies only the first returned key" {
+        val signingKey = RSAKeyGenerator(2048).algorithm(JWSAlgorithm.RS256).keyID("local-rsa").generate()
+        val token = helseIDCreator.getToken(jwk = signingKey, pid = "pid")
+        val incorrectKey = RSAKeyGenerator(2048).generate().toPublicJWK()
+        val correctKey = signingKey.toPublicJWK()
+
+        SignedJWT.parse(token).verify(JWKSource { selector, _ ->
+            selector.matcher.keyIDs shouldBe setOf("local-rsa")
+            selector.matcher.x509CertSHA256Thumbprints shouldBe setOf(signingKey.computeThumbprint())
+            selector.matcher.keyUses shouldBe setOf(KeyUse.SIGNATURE)
+            listOf(incorrectKey, correctKey)
+        }).shouldBeRight(false)
+
+        SignedJWT.parse(token).verify(JWKSource { _, _ -> listOf(correctKey, incorrectKey) }).shouldBeRight(true)
+        SignedJWT.parse(token).verify(JWKSource { _, _ -> listOf(mockk<JWK>()) }).shouldBeRight(false)
+    }
+
+    "low-level verification still accepts signatures made with local EC and symmetric keys" {
+        val ec = ECKeyGenerator(Curve.P_256).algorithm(JWSAlgorithm.ES256).generate()
+        val secret = OctetSequenceKeyGenerator(256).algorithm(JWSAlgorithm.HS256).generate()
+        val ecToken = helseIDCreator.getToken(jwk = ec, pid = "pid", algo = JWSAlgorithm.ES256)
+        val macToken = helseIDCreator.getToken(jwk = secret, pid = "pid", algo = JWSAlgorithm.HS256)
+
+        SignedJWT.parse(ecToken).verify(JWKSource { _, _ -> listOf(ec.toPublicJWK()) }).shouldBeRight(true)
+        SignedJWT.parse(macToken).verify(JWKSource { _, _ -> listOf(secret) }).shouldBeRight(true)
     }
 
     "JWK lookup failure stops validated lookup" {
@@ -385,9 +433,12 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
 
     "extraction-only lookup does not validate audience" {
         val token = helseIDCreator.getToken(alias = "docsigner", pid = "pid", audiences = listOf("wrong audience"))
+        val jwt = SignedJWT.parse(token)
 
         validator.getNin(token) shouldBe Either.Right("pid")
-        validator.getNin(SignedJWT.parse(token)) shouldBe Either.Right("pid")
+        validator.getNin(jwt) shouldBe Either.Right("pid")
+        validator.getValidatedNin(token, jwt.jwtClaimsSet.issueTime.toInstant())
+            .shouldBeLeft(VerificationError.HelseId("Token does not contain required audience"))
     }
 
     "extraction-only lookup permits absent identity" {
@@ -395,6 +446,13 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
         parts[1] = Base64URL.encode("{}").toString()
 
         validator.getNin(parts.joinToString(".")) shouldBe Either.Right(null)
+    }
+
+    "validated lookup permits a signed token without a PID claim" {
+        val token = helseIDCreator.getToken(alias = "docsigner", pid = null)
+        val issueTime = SignedJWT.parse(token).jwtClaimsSet.issueTime.toInstant()
+
+        validator.getValidatedNin(token, issueTime).shouldBeRight(null)
     }
 
     "missing scope retains the existing claims accessor description" {

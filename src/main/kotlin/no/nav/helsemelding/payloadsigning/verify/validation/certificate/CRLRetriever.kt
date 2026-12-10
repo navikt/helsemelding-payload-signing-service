@@ -23,21 +23,23 @@ class CRLRetriever(
     suspend fun updateAllCRLs(): List<CRL> {
         log.info("Updating all CRLs...")
         return coroutineScope {
-            issuerList.map { issuer ->
-                async(Dispatchers.IO) {
-                    log.info("Updating CRL for <${issuer.key}>")
-                    val x500Name = X500Name(issuer.key)
-                    val crlFile = updateCRL(issuer.value).fold(
-                        ifLeft = {
-                            log.warn("Failed to update CRL from <${issuer.value}>")
-                            null
-                        },
-                        ifRight = { it }
-                    )
-                    CRL(x500Name, issuer.value, crlFile)
-                }
+            issuerList.map { (issuerDn, url) ->
+                async(Dispatchers.IO) { loadIssuerCrl(issuerDn, url) }
             }.awaitAll()
         }
+    }
+
+    private suspend fun loadIssuerCrl(issuerDn: String, url: String): CRL {
+        log.info("Updating CRL for <$issuerDn>")
+        val issuer = X500Name(issuerDn)
+        val file = updateCRL(url).fold(
+            ifLeft = {
+                log.warn("Failed to update CRL from <$url>")
+                null
+            },
+            ifRight = { it }
+        )
+        return CRL(issuer, url, file)
     }
 
     suspend fun updateCRL(crlUrl: String): Either<VerificationError.Crl, X509CRL> =

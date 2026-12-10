@@ -6,7 +6,12 @@ import kotlinx.serialization.Serializable
 data class IncomingPayloadResponse(
     val processedPayload: Payload? = null,
     val error: PayloadError? = null
-)
+) {
+    companion object {
+        internal fun success(payload: Payload) = IncomingPayloadResponse(processedPayload = payload)
+        internal fun failure(error: PayloadError) = IncomingPayloadResponse(error = error)
+    }
+}
 
 @Serializable
 data class Payload(

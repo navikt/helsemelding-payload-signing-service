@@ -5,7 +5,9 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509CRL
 import java.security.cert.X509Certificate
 
-fun isSelfSigned(certificate: X509Certificate) =
+fun isSelfSigned(certificate: X509Certificate) = isSelfIssued(certificate)
+
+internal fun isSelfIssued(certificate: X509Certificate) =
     certificate.subjectX500Principal == certificate.issuerX500Principal
 
 private val provider = BouncyCastleProvider()

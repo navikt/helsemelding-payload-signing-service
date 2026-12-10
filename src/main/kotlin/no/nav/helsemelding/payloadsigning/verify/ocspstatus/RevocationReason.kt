@@ -1,18 +1,18 @@
 package no.nav.helsemelding.payloadsigning.verify.ocspstatus
 
-enum class RevocationReason {
-    UNSPECIFIED,
-    KEY_COMPROMISE,
-    CA_COMPROMISE,
-    AFFILIATION_CHANGED,
-    SUPERSEDED,
-    CESSATION_OF_OPERATION,
-    CERTIFICATE_HOLD;
+enum class RevocationReason(private val code: Int) {
+    UNSPECIFIED(0),
+    KEY_COMPROMISE(1),
+    CA_COMPROMISE(2),
+    AFFILIATION_CHANGED(3),
+    SUPERSEDED(4),
+    CESSATION_OF_OPERATION(5),
+    CERTIFICATE_HOLD(6);
 
     companion object {
 
         fun getRevocationReason(i: Int): String {
-            return entries.getOrNull(i)?.name ?: i.toString()
+            return entries.firstOrNull { it.code == i }?.name ?: i.toString()
         }
     }
 }

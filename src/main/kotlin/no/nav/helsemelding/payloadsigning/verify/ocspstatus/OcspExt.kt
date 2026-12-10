@@ -15,7 +15,6 @@ import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.asn1.x509.ExtensionsGenerator
 import org.bouncycastle.cert.X509CertificateHolder
-import org.bouncycastle.cert.ocsp.BasicOCSPResp
 import java.io.IOException
 import java.math.BigInteger
 import java.security.cert.X509Certificate
@@ -23,17 +22,16 @@ import java.security.cert.X509Certificate
 private val log = KotlinLogging.logger {}
 
 internal fun X509Certificate.getAuthorityInfoAccessObject(certificateChain: Array<X509CertificateHolder>): Either<VerificationError, ASN1Object?> = either {
-    var authorityInfoAccess = getExtension(Extension.authorityInfoAccess.id).bind()
-    var i = 0
-    while (authorityInfoAccess == null && i < certificateChain.size) {
-        authorityInfoAccess = certificateMetadata {
-            certificateChain[i].getExtension(Extension.authorityInfoAccess)?.let {
+    getExtension(Extension.authorityInfoAccess.id).bind()?.let { return@either it }
+    for (holder in certificateChain) {
+        val access = certificateMetadata {
+            holder.getExtension(Extension.authorityInfoAccess)?.let {
                 ASN1Sequence.getInstance(it.parsedValue)
             }
         }.bind()
-        i++
+        if (access != null) return@either access
     }
-    authorityInfoAccess
+    null
 }
 
 internal fun ExtensionsGenerator.addServiceLocator(
@@ -41,21 +39,22 @@ internal fun ExtensionsGenerator.addServiceLocator(
     provider: X500Name,
     certificateChain: Array<X509CertificateHolder>
 ): Either<VerificationError, Unit> = either {
-    val authorityInfoAccess = certificate.getAuthorityInfoAccessObject(certificateChain).bind()
+    val authorityInfoAccess = certificate.getAuthorityInfoAccessObject(certificateChain).bind() ?: return@either
     certificateMetadata {
-        authorityInfoAccess?.let {
-            val vector = ASN1EncodableVector().apply {
-                add(it.toASN1Primitive())
-                add(provider)
-            }
-            this@addServiceLocator.addExtension(
-                OCSPObjectIdentifiers.id_pkix_ocsp_service_locator,
-                false,
-                DEROctetString(DERSequence(vector))
-            )
-        }
-        Unit
+        this@addServiceLocator.addExtension(
+            OCSPObjectIdentifiers.id_pkix_ocsp_service_locator,
+            false,
+            encodeServiceLocator(authorityInfoAccess, provider)
+        )
     }.bind()
+}
+
+private fun encodeServiceLocator(authorityInfoAccess: ASN1Object, provider: X500Name): DEROctetString {
+    val elements = ASN1EncodableVector().apply {
+        add(authorityInfoAccess.toASN1Primitive())
+        add(provider)
+    }
+    return DEROctetString(DERSequence(elements))
 }
 
 internal fun ExtensionsGenerator.addNonceExtension() {
@@ -69,11 +68,10 @@ internal fun ExtensionsGenerator.addNonceExtension() {
 val ssnPolicyID = ASN1ObjectIdentifier("2.16.578.1.16.3.2")
 internal fun ExtensionsGenerator.addSsnExtension() = this.addExtension(ssnPolicyID, false, DEROctetString(byteArrayOf(0)))
 
-internal fun getSSN(bresp: BasicOCSPResp): Either<VerificationError, String> = either {
-    val response = certificateMetadata { bresp.responses[0] }.bind()
-    var ssn = getSSN(certificateMetadata { response.getExtension(ssnPolicyID) }.bind()).bind()
+internal fun getSSN(response: ValidatedOcspResponse): Either<VerificationError, String> = either {
+    var ssn = getSSN(certificateMetadata { response.single.getExtension(ssnPolicyID) }.bind()).bind()
     if ("" == ssn) {
-        ssn = getSSN(certificateMetadata { bresp.getExtension(ssnPolicyID) }.bind()).bind()
+        ssn = getSSN(certificateMetadata { response.basic.getExtension(ssnPolicyID) }.bind()).bind()
     }
     ssn
 }

@@ -6,51 +6,54 @@ import com.nimbusds.oauth2.sdk.id.Issuer
 import com.nimbusds.openid.connect.sdk.op.OIDCProviderMetadata
 import io.github.oshai.kotlinlogging.KotlinLogging
 import no.nav.helsemelding.payloadsigning.config
+import no.nav.helsemelding.payloadsigning.config.HelseId
 import java.net.URI
 import java.net.URL
+import java.time.Clock
 import java.time.Instant
 
 private val log = KotlinLogging.logger {}
 
 object OpenIdConfigProvider {
-    private val nhnUrl: String = config().helseId.nhnUrl
-    private val cacheTimeInSec = config().helseId.openIdConfigCacheTimeInSec
-    private var cachedConfig: OIDCProviderMetadata? = null
-    private var lastFetched: Instant? = null
+    private val discovery = OpenIdDiscovery(config().helseId, Clock.systemUTC()) { OIDCProviderMetadata.resolve(it) }
+
+    val issuer: String get() = discovery.issuer
+    val jwksUrl: URL get() = discovery.jwksUrl
+}
+
+internal class OpenIdDiscovery(
+    private val settings: HelseId,
+    private val clock: Clock,
+    private val loadMetadata: (Issuer) -> OIDCProviderMetadata
+) {
+    private data class CacheEntry(val metadata: OIDCProviderMetadata, val fetchedAt: Instant)
+
+    private var cached: CacheEntry? = null
 
     val issuer: String
         get() =
-            Either.catch { this.getConfig().issuer.value }.getOrElse {
-                val defaultIssuer = config().helseId.issuerDefaultValue
-                log.warn { "Failed to get OpenID issuer from $nhnUrl, use default value $defaultIssuer" }
+            Either.catch { getConfig().issuer.value }.getOrElse {
+                val defaultIssuer = settings.issuerDefaultValue
+                log.warn { "Failed to get OpenID issuer from ${settings.nhnUrl}, use default value $defaultIssuer" }
                 defaultIssuer
             }
 
     val jwksUrl: URL
         get() =
-            Either.catch { this.getConfig().jwkSetURI.toURL() }.getOrElse {
-                val defaultJwksUrl = config().helseId.jwksUrlDefaultValue
-                log.warn { "Failed to get OpenID JWK set URL from $nhnUrl, use default value $defaultJwksUrl" }
+            Either.catch { getConfig().jwkSetURI.toURL() }.getOrElse {
+                val defaultJwksUrl = settings.jwksUrlDefaultValue
+                log.warn { "Failed to get OpenID JWK set URL from ${settings.nhnUrl}, use default value $defaultJwksUrl" }
                 URI.create(defaultJwksUrl).toURL()
             }
 
     private fun getConfig(): OIDCProviderMetadata {
-        val now = Instant.now()
-        if (cachedConfig != null &&
-            lastFetched != null &&
-            now.isBefore(lastFetched?.plusSeconds(cacheTimeInSec))
-        ) {
-            return cachedConfig!!
+        val now = clock.instant()
+        cached?.let { entry ->
+            if (now.isBefore(entry.fetchedAt.plusSeconds(settings.openIdConfigCacheTimeInSec))) return entry.metadata
         }
 
-        return loadOpenIdConfig()
-    }
-
-    private fun loadOpenIdConfig(): OIDCProviderMetadata {
-        val issuer = Issuer(nhnUrl)
-        val metadata = OIDCProviderMetadata.resolve(issuer)
-        lastFetched = Instant.now()
-        cachedConfig = metadata
+        val metadata = loadMetadata(Issuer(settings.nhnUrl))
+        cached = CacheEntry(metadata, clock.instant())
         return metadata
     }
 }

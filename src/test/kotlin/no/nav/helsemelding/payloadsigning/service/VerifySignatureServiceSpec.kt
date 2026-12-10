@@ -2,6 +2,7 @@ package no.nav.helsemelding.payloadsigning.service
 
 import arrow.core.Either
 import arrow.core.right
+import com.nimbusds.jwt.SignedJWT
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.withClue
@@ -10,21 +11,28 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import no.nav.helsemelding.payloadsigning.verify.crypto.SignatureValidator
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import no.nav.helsemelding.payloadsigning.verify.helseid.NinResolver
+import no.nav.helsemelding.payloadsigning.verify.helseid.testutils.HelseIDCreator
+import no.nav.helsemelding.payloadsigning.verify.helseid.util.msgHeadNamespaceContext
 import no.nav.helsemelding.payloadsigning.verify.model.model.Payload
+import no.nav.helsemelding.payloadsigning.verify.ocspstatus.OcspStatusService
 import no.nav.helsemelding.payloadsigning.verify.testutils.PayloadTestBase
 import no.nav.helsemelding.payloadsigning.verify.testutils.asByteArray
 import no.nav.helsemelding.payloadsigning.verify.testutils.testMetadataReader
+import no.nav.helsemelding.payloadsigning.verify.testutils.testKeystore
 import no.nav.helsemelding.payloadsigning.verify.util.createDocument
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLChecker
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateValidator
 import org.apache.xml.security.utils.Constants
+import org.bouncycastle.asn1.x509.Extension
 import org.w3c.dom.Document
+import java.security.cert.X509Certificate
+import java.util.Base64
 
 class VerifySignatureServiceSpec : PayloadTestBase({
     val metadataReader = testMetadataReader()
@@ -41,9 +49,63 @@ class VerifySignatureServiceSpec : PayloadTestBase({
 
     afterSpec { mockOAuth2Server.shutdown() }
 
+    "valid HelseID token supplies the signer PID without looking up OCSP" {
+        val pid = "01010000110"
+        val creator = HelseIDCreator("helseid/keystore.p12", "PKCS12", "123456789".toCharArray())
+        val token = creator.getToken(alias = "docsigner", pid = pid)
+        val issueTime = SignedJWT.parse(token).jwtClaimsSet.issueTime.toInstant()
+        val attachment = Base64.getEncoder().encodeToString(token.toByteArray())
+        val xml = """
+            <MsgHead xmlns="${msgHeadNamespaceContext.getNamespaceURI("mh")}" xmlns:bas="${msgHeadNamespaceContext.getNamespaceURI("bas")}">
+                <GenDate>$issueTime</GenDate>
+                <Document><RefDoc>
+                    <MsgType V="A"/>
+                    <MimeType>application/jwt</MimeType>
+                    <Content><bas:Base64Container>$attachment</bas:Base64Container></Content>
+                </RefDoc></Document>
+            </MsgHead>
+        """.trimIndent()
+        val document = createDocument(xml.byteInputStream())
+        val signed = SigningService(testKeystore, "samhandler-2024").signXml(document).shouldBeRight()
+        val request = baseRequest(signed.asByteArray())
+        val ocsp = mockk<OcspStatusService>()
+        val resolver = NinResolver(creator.docsignerValidator(), ocsp)
+
+        val result = buildProcessor(resolver).validateReadablePayload(request).shouldBeRight()
+
+        result.signedByPid shouldBe pid
+        result.bytes shouldBe request.bytes
+        coVerify(exactly = 0) { ocsp.getOCSPStatusFor(any()) }
+        coVerify(exactly = 0) { ocsp.getOCSPStatus(any()) }
+    }
+
+    "certificate metadata failure after trust validation is returned before resolving identity" {
+        val cause = IllegalArgumentException("Unreadable certificate policies")
+        val certificate = mockk<X509Certificate> {
+            every { getExtensionValue(Extension.certificatePolicies.id) } throws cause
+        }
+        val signatureValidator = mockk<SignatureValidator> {
+            every { verifyAndGetCertificate(any()) } returns certificate.right()
+        }
+        val certificateValidator = mockk<CertificateValidator> {
+            coEvery { validateCertificate(certificate) } returns Unit.right()
+        }
+        val resolver = mockk<NinResolver>()
+        val service = VerifySignatureService(certificateValidator, signatureValidator, resolver, metadataReader)
+
+        service.validateReadablePayload(baseRequest())
+            .shouldBeLeft(VerificationError.OcspUnavailable("Unreadable certificate policies", cause))
+
+        coVerifyOrder {
+            certificateValidator.validateCertificate(certificate)
+            certificate.getExtensionValue(Extension.certificatePolicies.id)
+        }
+        coVerify(exactly = 0) { resolver.resolveClassified(any(), any()) }
+    }
+
     "validateReadablePayload leaves signedByOrg null when the signing certificate has no org number and leaves signedByPid null" {
         val ninResolver = mockk<NinResolver>()
-        coEvery { ninResolver.resolve(any<Document>(), any()) } returns Either.Right(null)
+        coEvery { ninResolver.resolveClassified(any<Document>(), any()) } returns Either.Right(null)
         val payload: Payload = Fixtures.validCopaymentRequest()
         val request = baseRequest(bytes = payload.bytes!!)
 
@@ -60,7 +122,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
     "validateReadablePayload populates signedByPid via ninResolver when the OCSP check is enabled and leaves signedByOrg null" {
         val expectedPid = "01010112345"
         val ninResolver = mockk<NinResolver>()
-        coEvery { ninResolver.resolve(any<Document>(), any()) } returns expectedPid.right()
+        coEvery { ninResolver.resolveClassified(any<Document>(), any()) } returns expectedPid.right()
         val payload: Payload = Fixtures.validCopaymentRequest()
         val request = baseRequest(bytes = payload.bytes!!)
 
@@ -77,7 +139,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
 
     "validateReadablePayload leaves both signedByPid and signedByOrg null when null nin is resolved" {
         val ninResolver = mockk<NinResolver>()
-        coEvery { ninResolver.resolve(any<Document>(), any()) } returns null.right()
+        coEvery { ninResolver.resolveClassified(any<Document>(), any()) } returns null.right()
         val processor = buildProcessor(ninResolver)
         val payload: Payload = Fixtures.validCopaymentRequest()
         val request = baseRequest(bytes = payload.bytes!!)
@@ -107,7 +169,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
     "validateReadablePayload registers SIGNATURE_CHECK_FAILED with certificate when the XML signature is invalid" {
         val signatureValidator = mockk<SignatureValidator>()
         val failure = VerificationError.Signature("Invalid Signature!")
-        every { signatureValidator.validate(any()) } returns Either.Left(failure)
+        every { signatureValidator.verifyAndGetCertificate(any()) } returns Either.Left(failure)
         val verifySignatureService = VerifySignatureService(
             certificateValidator = mockk<CertificateValidator>(),
             signatureValidator = signatureValidator,
@@ -150,10 +212,9 @@ class VerifySignatureServiceSpec : PayloadTestBase({
     }
 
     "validateReadablePayload registers SIGNATURE_CHECK_FAILED without certificate when the signature has no readable certificate" {
-        val signatureValidator = mockk<SignatureValidator>()
         val certificateValidator = mockk<CertificateValidator>()
-        val verifySignatureService =
-            VerifySignatureService(certificateValidator, signatureValidator, mockk(), metadataReader)
+        val ninResolver = mockk<NinResolver>()
+        val verifySignatureService = VerifySignatureService(certificateValidator, ninResolver = ninResolver, metadataReader = metadataReader)
         val document = createDocument(Fixtures.validCopaymentRequest().bytes!!.inputStream())
         val keyInfo = document.getElementsByTagNameNS(Constants.SignatureSpecNS, Constants._TAG_KEYINFO).item(0)
         keyInfo.parentNode.removeChild(keyInfo)
@@ -163,7 +224,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
             it.description shouldBe "Failed to retrieve public X509 certificate from signature element"
         }
 
-        verify(exactly = 0) { signatureValidator.validate(any()) }
         coVerify(exactly = 0) { certificateValidator.validateCertificate(any()) }
+        coVerify(exactly = 0) { ninResolver.resolveClassified(any<Document>(), any()) }
     }
 })

@@ -7,79 +7,88 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
 import io.mockk.verify
 import no.nav.helsemelding.payloadsigning.config
 import java.io.IOException
 import java.net.URI
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.concurrent.CancellationException
 
 class OpenIdConfigProviderSpec : StringSpec({
-    fun clearCache() {
-        listOf("cachedConfig", "lastFetched").forEach { name ->
-            OpenIdConfigProvider::class.java.getDeclaredField(name).apply {
-                isAccessible = true
-                set(null, null)
-            }
-        }
-    }
-
-    beforeEach {
-        clearCache()
-        mockkStatic(OIDCProviderMetadata::class)
-    }
-
-    afterEach {
-        unmockkStatic(OIDCProviderMetadata::class)
-        clearCache()
-    }
+    val settings = config().helseId
+    val start = Instant.parse("2026-01-01T00:00:00Z")
+    val fixedClock = Clock.fixed(start, ZoneOffset.UTC)
 
     "successful metadata is cached for both properties" {
         val metadata = mockk<OIDCProviderMetadata>()
         every { metadata.issuer } returns Issuer("https://issuer.example.test")
         every { metadata.jwkSetURI } returns URI.create("https://issuer.example.test/jwks")
-        every { OIDCProviderMetadata.resolve(any<Issuer>()) } returns metadata
+        val loader = mockk<(Issuer) -> OIDCProviderMetadata>()
+        every { loader(any()) } returns metadata
+        val discovery = OpenIdDiscovery(settings, fixedClock, loader)
 
-        OpenIdConfigProvider.issuer shouldBe "https://issuer.example.test"
-        OpenIdConfigProvider.jwksUrl shouldBe URI.create("https://issuer.example.test/jwks").toURL()
-        OpenIdConfigProvider.issuer shouldBe "https://issuer.example.test"
+        discovery.issuer shouldBe "https://issuer.example.test"
+        discovery.jwksUrl shouldBe URI.create("https://issuer.example.test/jwks").toURL()
+        discovery.issuer shouldBe "https://issuer.example.test"
 
-        verify(exactly = 1) { OIDCProviderMetadata.resolve(any<Issuer>()) }
+        verify(exactly = 1) { loader(any()) }
     }
 
     "failed metadata uses property defaults and is not cached" {
-        every { OIDCProviderMetadata.resolve(any<Issuer>()) } throws IOException("metadata unavailable")
+        val loader = mockk<(Issuer) -> OIDCProviderMetadata>()
+        every { loader(any()) } throws IOException("metadata unavailable")
+        val discovery = OpenIdDiscovery(settings, fixedClock, loader)
 
-        OpenIdConfigProvider.issuer shouldBe config().helseId.issuerDefaultValue
-        OpenIdConfigProvider.jwksUrl shouldBe URI.create(config().helseId.jwksUrlDefaultValue).toURL()
+        discovery.issuer shouldBe settings.issuerDefaultValue
+        discovery.jwksUrl shouldBe URI.create(settings.jwksUrlDefaultValue).toURL()
 
-        verify(exactly = 2) { OIDCProviderMetadata.resolve(any<Issuer>()) }
+        verify(exactly = 2) { loader(any()) }
     }
 
     "invalid JWKS URL falls back without replacing the metadata issuer" {
         val metadata = mockk<OIDCProviderMetadata>()
         every { metadata.issuer } returns Issuer("https://issuer.example.test")
         every { metadata.jwkSetURI } returns URI.create("urn:invalid-jwks-url")
-        every { OIDCProviderMetadata.resolve(any<Issuer>()) } returns metadata
+        val loader = mockk<(Issuer) -> OIDCProviderMetadata>()
+        every { loader(any()) } returns metadata
+        val discovery = OpenIdDiscovery(settings, fixedClock, loader)
 
-        OpenIdConfigProvider.jwksUrl shouldBe URI.create(config().helseId.jwksUrlDefaultValue).toURL()
-        OpenIdConfigProvider.issuer shouldBe "https://issuer.example.test"
+        discovery.jwksUrl shouldBe URI.create(settings.jwksUrlDefaultValue).toURL()
+        discovery.issuer shouldBe "https://issuer.example.test"
 
-        verify(exactly = 1) { OIDCProviderMetadata.resolve(any<Issuer>()) }
+        verify(exactly = 1) { loader(any()) }
     }
 
     "issuer lookup cancellation is not recovered to a default" {
         val cancellation = CancellationException("cancelled")
-        every { OIDCProviderMetadata.resolve(any<Issuer>()) } throws cancellation
+        val discovery = OpenIdDiscovery(settings, fixedClock) { throw cancellation }
 
-        shouldThrow<CancellationException> { OpenIdConfigProvider.issuer } shouldBe cancellation
+        shouldThrow<CancellationException> { discovery.issuer } shouldBe cancellation
     }
 
     "JWKS lookup cancellation is not recovered to a default" {
         val cancellation = CancellationException("cancelled")
-        every { OIDCProviderMetadata.resolve(any<Issuer>()) } throws cancellation
+        val discovery = OpenIdDiscovery(settings, fixedClock) { throw cancellation }
 
-        shouldThrow<CancellationException> { OpenIdConfigProvider.jwksUrl } shouldBe cancellation
+        shouldThrow<CancellationException> { discovery.jwksUrl } shouldBe cancellation
+    }
+
+    "metadata expires at the exact age limit measured from load completion" {
+        var now = start
+        val clock = mockk<Clock>()
+        every { clock.instant() } answers { now }
+        val discovery = OpenIdDiscovery(settings.copy(openIdConfigCacheTimeInSec = 10), clock) {
+            val issuer = Issuer("https://issuer.example.test/${now.epochSecond}")
+            now = now.plusSeconds(2)
+            mockk<OIDCProviderMetadata> { every { this@mockk.issuer } returns issuer }
+        }
+
+        val firstIssuer = discovery.issuer
+        now = start.plusSeconds(12).minusNanos(1)
+        discovery.issuer shouldBe firstIssuer
+        now = start.plusSeconds(12)
+        discovery.issuer shouldBe "https://issuer.example.test/${start.plusSeconds(12).epochSecond}"
     }
 })

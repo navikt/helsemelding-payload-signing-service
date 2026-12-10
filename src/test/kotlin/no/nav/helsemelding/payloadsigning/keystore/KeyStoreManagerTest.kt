@@ -5,7 +5,11 @@ import io.kotest.engine.spec.tempfile
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import no.nav.helsemelding.payloadsigning.config
+import no.nav.helsemelding.payloadsigning.verify.validation.certificate.testutils.CRLTestFactory
+import no.nav.helsemelding.payloadsigning.verify.validation.certificate.testutils.TestUtil.Companion.createInMemoryKeyStoreConfigMock
+import org.bouncycastle.asn1.x500.X500Name
 import java.io.ByteArrayInputStream
+import java.math.BigInteger
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.PublicKey
@@ -18,6 +22,17 @@ private const val VALID_CERTIFICATE = "MIIF3zCCA8egAwIBAgIUYljqljXRrqalfubth9Vk8
 private const val CERTIFICATE_ALIAS = "nav_virksomhet"
 
 class KeyStoreManagerTest : StringSpec({
+
+    "truststore partitions same-DN roots and different-DN intermediates" {
+        val issuer = X500Name("CN=Test Root")
+        val keys = CRLTestFactory.generateKeyPair()
+        val root = CRLTestFactory.generateSelfSignedCaCertificate(issuer, keys)
+        val intermediate = CRLTestFactory.generateLeafCertificate(issuer, X500Name("CN=Test Intermediate"), BigInteger.ONE, keys)
+        val trustStore = KeyStoreManager(createInMemoryKeyStoreConfigMock(mapOf("root" to root, "intermediate" to intermediate)))
+
+        trustStore.getTrustedRootCerts() shouldBe setOf(root)
+        trustStore.getIntermediateCerts() shouldBe setOf(intermediate)
+    }
 
     "aliases preserve configured store order and do not discard duplicate names" {
         val certificate = parseCertificate(VALID_CERTIFICATE)

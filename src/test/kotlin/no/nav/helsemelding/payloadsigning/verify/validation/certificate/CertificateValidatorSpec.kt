@@ -2,6 +2,7 @@ package no.nav.helsemelding.payloadsigning.verify.validation.certificate
 
 import arrow.core.right
 import io.kotest.assertions.arrow.core.shouldBeLeft
+import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.data.row
@@ -10,6 +11,7 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import no.nav.helsemelding.payloadsigning.keystore.KeyStoreManager
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
@@ -18,6 +20,7 @@ import no.nav.helsemelding.payloadsigning.verify.validation.certificate.testutil
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.testutils.TestUtil
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.testutils.TestUtil.Companion.createInMemoryKeyStoreConfigMock
 import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x509.Extension
 import java.math.BigInteger
 import java.security.cert.CertificateExpiredException
 import java.security.cert.CertificateNotYetValidException
@@ -51,7 +54,16 @@ class CertificateValidatorSpec : StringSpec({
     }
 
     "Validation completes for a valid certificate" {
-        sertifikatValidering.validateCertificate(sertifikat)
+        val issuer = X500Name("CN=Trusted Test CA")
+        val caKeyPair = CRLTestFactory.generateKeyPair()
+        val caCertificate = CRLTestFactory.generateSelfSignedCaCertificate(issuer, caKeyPair)
+        val trustStore = KeyStoreManager(createInMemoryKeyStoreConfigMock(mapOf("test-ca" to caCertificate)))
+        val leaf = CRLTestFactory.generateLeafCertificate(issuer, X500Name("CN=Trusted Leaf"), BigInteger.ONE, caKeyPair)
+        val crlChecker = mockk<CRLChecker> {
+            coEvery { getCRLRevocationInfo(any(), any()) } returns Unit.right()
+        }
+
+        CertificateValidator(crlChecker, trustStore).validateCertificate(leaf).shouldBeRight(Unit)
     }
 
     "Check certificate with CRLChecker with CRL file" {
@@ -130,6 +142,26 @@ class CertificateValidatorSpec : StringSpec({
         }
 
         shouldThrow<CancellationException> { CertificateValidator(checker, trustStore).checkCRL(certificate) }
+    }
+
+    "CRL diagnostics cannot replace the original error and are skipped for certificate failures" {
+        val checker = mockk<CRLChecker>()
+        val issuer = X500Principal("CN=Issuer")
+        val certificate = mockk<X509Certificate> {
+            every { issuerX500Principal } returns issuer
+            every { serialNumber } returns BigInteger.TEN
+            every { getExtensionValue(Extension.cRLDistributionPoints.id) } returns byteArrayOf(1)
+        }
+        val validator = CertificateValidator(checker, trustStore)
+        val crlError = VerificationError.Crl("The issuer's CRL is unavailable")
+        val certificateError = VerificationError.Certificate("Certificate revoked")
+        coEvery { checker.getCRLRevocationInfo(issuer.name, BigInteger.TEN) } returnsMany
+            listOf(arrow.core.Either.Left(crlError), arrow.core.Either.Left(certificateError))
+
+        validator.checkCRL(certificate).shouldBeLeft(crlError)
+        verify(exactly = 1) { certificate.getExtensionValue(Extension.cRLDistributionPoints.id) }
+        validator.checkCRL(certificate).shouldBeLeft(certificateError)
+        verify(exactly = 1) { certificate.getExtensionValue(any()) }
     }
 })
 

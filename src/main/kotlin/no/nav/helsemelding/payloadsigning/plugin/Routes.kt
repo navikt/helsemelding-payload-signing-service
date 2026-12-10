@@ -94,7 +94,7 @@ fun Route.postVerifySignature(processingService: ProcessingService) = post("/ver
             log.warn { "Payload verification failed: ${verificationError::class.simpleName}" }
             call.respond(
                 HttpStatusCode.BadRequest,
-                IncomingPayloadResponse(error = verificationError.toPayloadError())
+                IncomingPayloadResponse.failure(verificationError.toPayloadError())
             )
         },
         ifRight = { response -> call.respond(HttpStatusCode.OK, response) }
