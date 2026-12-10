@@ -46,6 +46,7 @@ internal object MsgHeadReader {
         Either.catch { ZonedDateTime.parse(date).toInstant() }.fold(
             ifLeft = {
                 Either.catch {
+                    // FIXME: Move to its own function
                     LocalDateTime.parse(date, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
                         .atZone(ZoneId.of("Europe/Oslo"))
                         .toInstant()

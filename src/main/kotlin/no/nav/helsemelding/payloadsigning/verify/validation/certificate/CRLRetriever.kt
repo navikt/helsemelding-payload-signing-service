@@ -42,6 +42,7 @@ class CRLRetriever(
         return CRL(issuer, url, file)
     }
 
+    // FIXME: Move catch down to createCRLFile
     suspend fun updateCRL(crlUrl: String): Either<VerificationError.Crl, X509CRL> =
         Either.catch {
             createCRLFile(

@@ -81,6 +81,7 @@ class OcspStatusService(
         extensions
     }
 
+    // FIXME: Change to use Either.catch
     private fun buildSignedRequest(
         subjectCertificate: X509Certificate,
         issuerCertificate: X509Certificate,
@@ -119,6 +120,7 @@ class OcspStatusService(
                 OCSPResp(response.readRawBytes())
             }
         }.mapLeft {
+            // FIXME: Make a new method for this
             VerificationError.OcspUnavailable(
                 if (it is IOException) {
                     "Failed to create OCSP response"
@@ -136,6 +138,7 @@ class OcspStatusService(
     internal suspend fun getOCSPStatusFor(classified: ClassifiedCertificate): Either<VerificationError, CertificateInfo> =
         getOCSPStatus(classified.certificate) { classified.typeFor(metadataReader) }
 
+    // FIXME: Look into if it's possible to group some of these for an easier overview
     private suspend fun getOCSPStatus(
         certificate: X509Certificate,
         readType: () -> Either<VerificationError, CertificateType>
@@ -176,18 +179,21 @@ class OcspStatusService(
         issuerCertificate: X509Certificate
     ): Either<VerificationError, ValidatedOcspResponse> = either {
         val status = certificateMetadata { response.status }.bind()
+        // FIXME: Move this to its own method
         ensure(status == OCSPResponseStatus.SUCCESSFUL) {
             VerificationError.OcspValidation("OCSP request failed with status ${OCSPResponseStatus.getInstance(status)}")
         }
         log.info { "OCSP Request successful" }
         val basicResponse = getBasicOCSPResp(response).bind()
         val responseNonce = certificateMetadata { basicResponse.getExtension(OCSPObjectIdentifiers.id_pkix_ocsp_nonce) }.bind()
+        // FIXME: Move this to its own method
         ensure(requestNonce != null && requestNonce == responseNonce) {
             VerificationError.OcspValidation("OCSP response nonce failed to validate")
         }
         val certificates = certificateMetadata { basicResponse.certs }.bind()
         verifyOCSPCerts(basicResponse, certificates, issuerCertificate).bind()
         val responses = certificateMetadata { basicResponse.responses }.bind()
+        // FIXME: Move this to its own method
         ensure(responses.size == 1) {
             VerificationError.OcspValidation("OCSP response included wrong number of status, expected one")
         }

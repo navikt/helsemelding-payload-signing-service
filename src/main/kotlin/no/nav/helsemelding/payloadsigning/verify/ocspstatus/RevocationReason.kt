@@ -1,5 +1,6 @@
 package no.nav.helsemelding.payloadsigning.verify.ocspstatus
 
+// FIXME: Look into replacing this with CRLReason from Bouncy Castle
 enum class RevocationReason(private val code: Int) {
     UNSPECIFIED(0),
     KEY_COMPROMISE(1),

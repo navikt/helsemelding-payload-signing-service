@@ -57,6 +57,7 @@ private fun encodeServiceLocator(authorityInfoAccess: ASN1Object, provider: X500
     return DEROctetString(DERSequence(elements))
 }
 
+// FIXME: Change to use Either.catch
 internal fun ExtensionsGenerator.addNonceExtension() {
     this.addExtension(
         OCSPObjectIdentifiers.id_pkix_ocsp_nonce,
@@ -66,6 +67,7 @@ internal fun ExtensionsGenerator.addNonceExtension() {
 }
 
 val ssnPolicyID = ASN1ObjectIdentifier("2.16.578.1.16.3.2")
+// FIXME: Change to use Either.catch
 internal fun ExtensionsGenerator.addSsnExtension() = this.addExtension(ssnPolicyID, false, DEROctetString(byteArrayOf(0)))
 
 internal fun getSSN(response: ValidatedOcspResponse): Either<VerificationError, String> = either {

@@ -56,6 +56,7 @@ class CertificateValidator(
         Either.catch { builder.build(pkixParams) }
             .map { }
             .mapLeft { cause ->
+                // FIXME: Move this to its own method
                 when (cause) {
                     is CertPathBuilderException -> VerificationError.Certificate(
                         "Certificate validation failed for certificate issued by <${certificate.issuerX500Principal.name}>",
@@ -104,6 +105,8 @@ class CertificateValidator(
             val crlDistributionPoint = certificate.getExtensionValue(Extension.cRLDistributionPoints.toString())
             CRLDistPoint.getInstance(JcaX509ExtensionUtils.parseExtensionValue(crlDistributionPoint))
         }.getOrNull()
+
+        // FIXME: Move this it's own method. Possible suggestion .also and/or extension function
         if (distributionPoint != null) {
             logger.warn("CRL check for $distributionPoint failed")
         } else {

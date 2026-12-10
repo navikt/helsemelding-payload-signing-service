@@ -135,6 +135,7 @@ data class CRL(
     var updated: Instant = Instant.now(),
     var validationError: VerificationError.Crl? = null
 ) {
+    // FIXME: Remove unused function
     fun validate(crlFile: X509CRL, issuerCertificate: X509Certificate, provider: Provider): Either<VerificationError.Crl, Unit> =
         validateCrlSignature(x500Name, crlFile, issuerCertificate, provider)
 }

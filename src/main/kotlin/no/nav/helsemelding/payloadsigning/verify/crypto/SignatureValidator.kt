@@ -12,6 +12,7 @@ import java.security.cert.X509Certificate
 
 class SignatureValidator {
     init {
+        // FIXME: Look into if this is needed
         System.setProperty("org.apache.xml.security.ignoreLineBreaks", "true")
         Init.init()
     }
@@ -23,6 +24,7 @@ class SignatureValidator {
         val certificate = xmlSignature.retrievePublicX509Certificate().bind()
         val valid = Either.catch { xmlSignature.checkSignatureValue(certificate) }
             .mapLeft {
+                // FIXME: Move to its own function
                 when (it) {
                     is MissingResourceFailureException -> VerificationError.Signature("Invalid Signature!", it)
                     else -> VerificationError.Xml(it.message ?: "Failed to validate XML signature", it)

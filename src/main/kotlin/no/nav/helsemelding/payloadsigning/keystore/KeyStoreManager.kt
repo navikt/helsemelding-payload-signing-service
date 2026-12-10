@@ -106,6 +106,7 @@ class KeyStoreManager(private vararg val keyStoreConfig: KeyStoreConfig) {
         }
     }
 
+    // FIXME: Change to use Either.catch
     fun getCertificateChain(alias: String): Array<X509CertificateHolder> {
         return keyStores
             .firstNotNullOfOrNull { (store) -> store.getCertificateChain(alias) }
@@ -116,6 +117,7 @@ class KeyStoreManager(private vararg val keyStoreConfig: KeyStoreConfig) {
     fun getKeyForIssuer(issuer: X500Principal): Pair<PrivateKey, X509Certificate> {
         log.debug { "Checking key for ${issuer.name} " }
         return getPrivateCertificates().filter { (alias, privCert) ->
+            // FIXME: Look into if this can be moved to its own function
             issuer.name.split(", ", ",") // "getRdns", a workaround because no built-in functionality was found
                 .filter { rdn ->
                     !listOf("C=", "L=", "ST=")

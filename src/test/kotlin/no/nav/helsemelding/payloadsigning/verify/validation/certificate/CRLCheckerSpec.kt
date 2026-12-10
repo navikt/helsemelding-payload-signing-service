@@ -359,6 +359,7 @@ class CRLCheckerSpec : StringSpec({
         coroutineScope {
             val lookupA = async { checker.getCRLRevocationInfo(issuerA, serial) }
             try {
+                // FIXME: Legacy Long overload can be converted to Duration
                 withTimeout(5_000) {
                     enteredA.await()
                     checker.getCRLRevocationInfo(issuerB, serial).shouldBeRight(Unit)

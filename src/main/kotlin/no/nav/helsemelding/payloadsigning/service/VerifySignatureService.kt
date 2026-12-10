@@ -27,6 +27,7 @@ class VerifySignatureService(
         val certificate = signatureValidator.verifyAndGetCertificate(signature).bind()
         certificateValidator.validateCertificate(certificate)
             .mapLeft {
+                // FIXME: Move this to its own method
                 if (it is VerificationError.Certificate) {
                     it.copy(description = it.description + ", serial number: ${certificate.serialNumber.toString(16)}")
                 } else {
