@@ -15,6 +15,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.concurrent.CancellationException
+import kotlin.time.Duration.Companion.milliseconds
 
 class OpenIdConfigProviderSpec : StringSpec({
     val settings = config().helseId
@@ -41,8 +42,8 @@ class OpenIdConfigProviderSpec : StringSpec({
         every { loader(any()) } throws IOException("metadata unavailable")
         val discovery = OpenIdDiscovery(settings, fixedClock, loader)
 
-        discovery.issuer shouldBe settings.issuerDefaultValue
-        discovery.jwksUrl shouldBe URI.create(settings.jwksUrlDefaultValue).toURL()
+        discovery.issuer shouldBe settings.issuerDefaultValue.value
+        discovery.jwksUrl shouldBe URI.create(settings.jwksUrlDefaultValue.value).toURL()
 
         verify(exactly = 2) { loader(any()) }
     }
@@ -55,7 +56,7 @@ class OpenIdConfigProviderSpec : StringSpec({
         every { loader(any()) } returns metadata
         val discovery = OpenIdDiscovery(settings, fixedClock, loader)
 
-        discovery.jwksUrl shouldBe URI.create(settings.jwksUrlDefaultValue).toURL()
+        discovery.jwksUrl shouldBe URI.create(settings.jwksUrlDefaultValue.value).toURL()
         discovery.issuer shouldBe "https://issuer.example.test"
 
         verify(exactly = 1) { loader(any()) }
@@ -79,16 +80,17 @@ class OpenIdConfigProviderSpec : StringSpec({
         var now = start
         val clock = mockk<Clock>()
         every { clock.instant() } answers { now }
-        val discovery = OpenIdDiscovery(settings.copy(openIdConfigCacheTimeInSec = 10), clock) {
+        val discovery = OpenIdDiscovery(settings.copy(openIdConfigCacheTime = 10_500.milliseconds), clock) {
             val issuer = Issuer("https://issuer.example.test/${now.epochSecond}")
             now = now.plusSeconds(2)
             mockk<OIDCProviderMetadata> { every { this@mockk.issuer } returns issuer }
         }
 
         val firstIssuer = discovery.issuer
-        now = start.plusSeconds(12).minusNanos(1)
+        val expiresAt = start.plusMillis(12_500)
+        now = expiresAt.minusNanos(1)
         discovery.issuer shouldBe firstIssuer
-        now = start.plusSeconds(12)
-        discovery.issuer shouldBe "https://issuer.example.test/${start.plusSeconds(12).epochSecond}"
+        now = expiresAt
+        discovery.issuer shouldBe "https://issuer.example.test/${expiresAt.epochSecond}"
     }
 })

@@ -69,10 +69,19 @@ data class HttpClientConfig(
 )
 
 data class HelseId(
-    val nhnUrl: String,
-    val openIdConfigCacheTimeInSec: Long,
-    val issuerDefaultValue: String,
-    val jwksUrlDefaultValue: String,
-    val allowedClockSkewInMs: Long,
-    val allowedMessageGenerationGapInMs: Long
-)
+    val nhnUrl: NhnUrl,
+    val openIdConfigCacheTime: Duration,
+    val issuerDefaultValue: IssuerDefaultValue,
+    val jwksUrlDefaultValue: JwksUrlDefaultValue,
+    val allowedClockSkewInMs: Duration,
+    val allowedMessageGenerationGapInMs: Duration
+) {
+    @JvmInline
+    value class NhnUrl(val value: String)
+
+    @JvmInline
+    value class IssuerDefaultValue(val value: String)
+
+    @JvmInline
+    value class JwksUrlDefaultValue(val value: String)
+}

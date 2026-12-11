@@ -49,6 +49,8 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.days
+import kotlin.time.toJavaDuration
 
 internal class HelseIdTokenValidatorSpec : StringSpec({
     lateinit var validator: HelseIdTokenValidator
@@ -244,8 +246,9 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
         val token = helseIDCreator.getToken(alias = "docsigner", pid = "01010000110")
         val issueTime = SignedJWT.parse(token).jwtClaimsSet.issueTime.toInstant()
         val settings = config().helseId
-        val lower = issueTime.minusMillis(settings.allowedClockSkewInMs)
-        val upper = issueTime.plusMillis(settings.allowedClockSkewInMs).plusMillis(settings.allowedMessageGenerationGapInMs)
+        val lower = issueTime.minus(settings.allowedClockSkewInMs.toJavaDuration())
+        val upper = issueTime.plus(settings.allowedClockSkewInMs.toJavaDuration())
+            .plus(settings.allowedMessageGenerationGapInMs.toJavaDuration())
 
         validator.getValidatedNin(token, lower).shouldBeRight("01010000110")
         validator.getValidatedNin(token, upper).shouldBeRight("01010000110")
@@ -599,7 +602,7 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
         private const val ISSUER = "https://helseid-sts.test.nhn.no"
         private const val JWT =
             "eyJhbGciOiJSUzI1NiIsImtpZCI6IkIyMEFFMzZDMTQ5M0M5MEI0QkJDMEM5NkFENzRBQ0Y1QTZFODg1MTQiLCJ0eXAiOiJKV1QiLCJ4NXQiOiJzZ3JqYkJTVHlRdEx2QXlXclhTczlhYm9oUlEifQ.eyJuYmYiOjE1NTY2MTI0NjYsImV4cCI6MTU1NjYxNjA2NiwiaXNzIjoiaHR0cHM6Ly9oZWxzZWlkLXN0cy50ZXN0Lm5obi5ubyIsImF1ZCI6WyJodHRwczovL2hlbHNlaWQtc3RzLnRlc3QubmhuLm5vL3Jlc291cmNlcyIsImUtaGVsc2U6cmVzZXB0Zm9ybWlkbGVyZW4iXSwiY2xpZW50X2lkIjoiM2RlYzM5OWQtOGIxMi00NTc3LWFjNmItMTAzZjBkMGVkNzYwIiwic3ViIjoiSWQ4eVNTQUwyQVoraWxRVW81RDd4bXl5bXp2a0pFN0VnWHNWRWdYbGJTRT0iLCJhdXRoX3RpbWUiOjE1NTY2MTIzNzMsImlkcCI6InRlc3RpZHAtb2lkYyIsImhlbHNlaWQ6Ly9jbGFpbXMvY2xpZW50L29yaWdpbmFsX2NsaWVudF9pZCI6IjZlZTljOTA1LWNlMGEtNDBkYS04MTE5LWM3MTEwYjZjMDVmNiIsImhlbHNlaWQ6Ly9jbGFpbXMvY2xpZW50L2tqL29yZ25yIjoiMTAwMTYzMTYwIiwiaGVsc2VpZDovL2NsYWltcy9jbGllbnQvZWMvb3JnbnJfcGFyZW50IjoiMTAwMTYzMTYwIiwiaGVsc2VpZDovL2NsYWltcy9jbGllbnQvZWMvZXhwIjoxNTc5MzkxOTQwLCJoZWxzZWlkOi8vY2xhaW1zL2NsaWVudC9lYy9jb21tb25fbmFtZSI6IlRIVUxBTEVHRUtPTlRPUiIsImhlbHNlaWQ6Ly9jbGFpbXMvaWRlbnRpdHkvc2VjdXJpdHlfbGV2ZWwiOiI0IiwiaGVsc2VpZDovL2NsYWltcy9pZGVudGl0eS9waWQiOiIwNzAxNTkwMDEzNCIsImhlbHNlaWQ6Ly9jbGFpbXMvaHByL2hwcl9udW1iZXIiOiIyMjIyMDAwODEiLCJoZWxzZWlkOi8vY2xhaW1zL2NsaWVudC9hbXIiOiJyc2FfcHJpdmF0ZV9rZXkiLCJzY29wZSI6WyJlLWhlbHNlOnJlc2VwdGZvcm1pZGxlcmVuL3Jla3ZpcmVudCJdLCJhbXIiOlsicHdkIl0sImFjdCI6eyJpc3MiOiJodHRwczovL2hlbHNlaWQtc3RzLnRlc3QubmhuLm5vIiwiY2xpZW50X2lkIjoiM2RlYzM5OWQtOGIxMi00NTc3LWFjNmItMTAzZjBkMGVkNzYwIiwiaGVsc2VpZDovL2NsYWltcy9jbGllbnQvZWMvb3JnbnJfcGFyZW50IjoiMTAwMTYzMTYwIiwiaGVsc2VpZDovL2NsYWltcy9jbGllbnQvZWMvZXhwIjoiMTU3OTM5MTk0MCIsImhlbHNlaWQ6Ly9jbGFpbXMvY2xpZW50L2VjL2NvbW1vbl9uYW1lIjoiVEhVTEFMRUdFS09OVE9SIiwiaGVsc2VpZDovL2NsYWltcy9jbGllbnQvY2xhaW1zL29yZ25yX3BhcmVudCI6IjEwMDE2MzE2MCJ9fQ.aYhx-TugOJ1Jd2euACZAuTl9PhXSkjb90kWOTZPCLz-36iDJaGzIz-m6bfakCvXSCJeaVz2zwmpF5uLtZNXQU3xG2wUkK-zN1xCfb_OEFwiFQZXHfx3_YFQ5IOua83jqs-BkldLjIId4FlUTp1w8a9TBBpiC4bgRBh0WpJ8W2mhsSsVb3bHOXDDh-twMEmMCdLogMHSCIbxyuHVtsDehqJK97rM08c74EumDCurDQ1Uh7n_x6WUcGkOk59QtObY5TLOl9Tb7V3aMOYGrGDsluDEpVD2qVoxl8rIkZ3O2O0UjLe9Dx1SGUCJbKoj7Sli7vnffoMnVgrQ8679dRPONlw"
-        private const val LARGE_ALLOWED_CLOCK_SKEW = 31 * 24 * 3600 * 1000L
+        private val LARGE_ALLOWED_CLOCK_SKEW = 31.days
     }
 }
 

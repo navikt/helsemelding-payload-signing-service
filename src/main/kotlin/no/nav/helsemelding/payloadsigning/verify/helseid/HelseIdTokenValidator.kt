@@ -38,16 +38,18 @@ import java.time.format.DateTimeFormatter
 import java.util.Base64
 import java.util.Date
 import java.util.Locale
+import kotlin.time.Duration
 
 private val log = KotlinLogging.logger {}
 
 class HelseIdTokenValidator(
     private val issuer: String = OpenIdConfigProvider.issuer,
-    private val allowedClockSkewInMs: Long = config().helseId.allowedClockSkewInMs,
-    private val allowedMessageGenerationGapInMs: Long = config().helseId.allowedMessageGenerationGapInMs,
+    private val allowedClockSkewInMs: Duration = config().helseId.allowedClockSkewInMs,
+    private val allowedMessageGenerationGapInMs: Duration = config().helseId.allowedMessageGenerationGapInMs,
     private val jwksUrl: URL = OpenIdConfigProvider.jwksUrl,
     private val helseIdJwkSource: JWKSource<SecurityContext> = JWKSourceBuilder.create<SecurityContext>(jwksUrl).build()
 ) {
+    private val clockSkewMillis = allowedClockSkewInMs.inWholeMilliseconds
 
     fun checkJwksConnection() {
         log.info { "Checking HelseID JWKS connection to $jwksUrl" }
@@ -113,30 +115,30 @@ class HelseIdTokenValidator(
         }
         issueTime?.let { validateIssueWindow(it, messageGenerationDate).bind() }
         claims.expirationTime?.let { exp ->
-            ensure(messageGenerationDate.time <= exp.time + allowedClockSkewInMs) {
+            ensure(messageGenerationDate.time <= exp.time + clockSkewMillis) {
                 VerificationError.HelseId("${timePrefix(messageGenerationDate)} is after expiry time ${timePrefix(exp)}")
             }
         }
         claims.notBeforeTime?.let { nbf ->
-            ensure(messageGenerationDate.time >= nbf.time - allowedClockSkewInMs) {
+            ensure(messageGenerationDate.time >= nbf.time - clockSkewMillis) {
                 VerificationError.HelseId("${timePrefix(messageGenerationDate)} is before not-before time ${timePrefix(nbf)}")
             }
         }
         authTime(claims)?.let { at ->
-            ensure(messageGenerationDate.time >= at.time - allowedClockSkewInMs) {
+            ensure(messageGenerationDate.time >= at.time - clockSkewMillis) {
                 VerificationError.HelseId("${timePrefix(messageGenerationDate)} is before auth-time ${timePrefix(at)}")
             }
         }
     }
 
     private fun validateIssueWindow(issueTime: Date, messageGenerationDate: Date): Either<VerificationError, Unit> = either {
-        ensure(messageGenerationDate.time >= issueTime.time - allowedClockSkewInMs) {
+        ensure(messageGenerationDate.time >= issueTime.time - clockSkewMillis) {
             VerificationError.HelseId("${timePrefix(messageGenerationDate)} is before issued time ${timePrefix(issueTime)}")
         }
-        ensure(messageGenerationDate.time <= issueTime.time + allowedClockSkewInMs + allowedMessageGenerationGapInMs) {
+        ensure(messageGenerationDate.time <= issueTime.time + clockSkewMillis + allowedMessageGenerationGapInMs.inWholeMilliseconds) {
             VerificationError.HelseId(
                 "Message generation time ${timePrefix(messageGenerationDate)}" +
-                    " should be within ${allowedMessageGenerationGapInMs / 1000} seconds after" +
+                    " should be within ${allowedMessageGenerationGapInMs.inWholeSeconds} seconds after" +
                     " token issued time ${timePrefix(issueTime)}"
             )
         }

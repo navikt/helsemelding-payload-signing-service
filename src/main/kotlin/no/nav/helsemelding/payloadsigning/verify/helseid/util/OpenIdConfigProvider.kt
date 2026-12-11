@@ -11,6 +11,7 @@ import java.net.URI
 import java.net.URL
 import java.time.Clock
 import java.time.Instant
+import kotlin.time.toJavaDuration
 
 private val log = KotlinLogging.logger {}
 
@@ -33,26 +34,26 @@ internal class OpenIdDiscovery(
     val issuer: String
         get() =
             Either.catch { getConfig().issuer.value }.getOrElse {
-                val defaultIssuer = settings.issuerDefaultValue
-                log.warn { "Failed to get OpenID issuer from ${settings.nhnUrl}, use default value $defaultIssuer" }
+                val defaultIssuer = settings.issuerDefaultValue.value
+                log.warn { "Failed to get OpenID issuer from ${settings.nhnUrl.value}, use default value $defaultIssuer" }
                 defaultIssuer
             }
 
     val jwksUrl: URL
         get() =
             Either.catch { getConfig().jwkSetURI.toURL() }.getOrElse {
-                val defaultJwksUrl = settings.jwksUrlDefaultValue
-                log.warn { "Failed to get OpenID JWK set URL from ${settings.nhnUrl}, use default value $defaultJwksUrl" }
+                val defaultJwksUrl = settings.jwksUrlDefaultValue.value
+                log.warn { "Failed to get OpenID JWK set URL from ${settings.nhnUrl.value}, use default value $defaultJwksUrl" }
                 URI.create(defaultJwksUrl).toURL()
             }
 
     private fun getConfig(): OIDCProviderMetadata {
         val now = clock.instant()
         cached?.let { entry ->
-            if (now.isBefore(entry.fetchedAt.plusSeconds(settings.openIdConfigCacheTimeInSec))) return entry.metadata
+            if (now.isBefore(entry.fetchedAt.plus(settings.openIdConfigCacheTime.toJavaDuration()))) return entry.metadata
         }
 
-        val metadata = loadMetadata(Issuer(settings.nhnUrl))
+        val metadata = loadMetadata(Issuer(settings.nhnUrl.value))
         cached = CacheEntry(metadata, clock.instant())
         return metadata
     }
