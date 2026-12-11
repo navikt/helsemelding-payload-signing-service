@@ -223,13 +223,16 @@ private fun <T> helseIdAttempt(description: String? = null, block: () -> T): Eit
     Either.catch(block).mapLeft { VerificationError.HelseId(description ?: it.message ?: "HelseID validation failed", it) }
 
 fun SignedJWT.verify(jwkSource: JWKSource<SecurityContext>): Either<VerificationError, Boolean> = either {
-    val keys = helseIdAttempt { jwkSource.get(selectorFor(header), SimpleSecurityContext()) }.bind()
-    val jwk = keys.firstOrNull() ?: return@either false
+    val jwk = findVerificationKey(header, jwkSource).bind() ?: return@either false
     helseIdAttempt {
         val verifier = verifierFor(jwk) ?: return@helseIdAttempt false
         this@verify.verify(verifier)
     }.bind()
 }
+
+private fun findVerificationKey(header: JWSHeader, jwkSource: JWKSource<SecurityContext>): Either<VerificationError, JWK?> =
+    helseIdAttempt { jwkSource.get(selectorFor(header), SimpleSecurityContext()) }
+        .map { it.firstOrNull() }
 
 private fun selectorFor(header: JWSHeader): JWKSelector = JWKSelector(
     JWKMatcher.Builder()
