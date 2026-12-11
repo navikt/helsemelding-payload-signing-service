@@ -37,7 +37,7 @@ class VerifySignatureService(
     }
 
     private fun parsePayloadDocument(bytes: ByteArray): Either<VerificationError.Xml, Document> =
-        Either.catch { createDocument(bytes.inputStream()) }
+        createDocument(bytes.inputStream())
             .mapLeft { VerificationError.Xml(it.message ?: "Invalid XML payload", it) }
 
     private suspend fun validateSigningCertificate(certificate: X509Certificate): Either<VerificationError, Unit> =

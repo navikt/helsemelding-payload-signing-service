@@ -18,12 +18,12 @@ import java.security.cert.X509Certificate
 class SignatureValidatorSpec : StringSpec({
 
     "Payload signature is valid" {
-        val inputStream = SignatureValidatorSpec::class.java.classLoader
-            .getResourceAsStream("payload.xml")!!
-        val document = createDocument(inputStream).retrieveSignatureElement().shouldBeRight()
+        val document = SignatureValidatorSpec::class.java.classLoader
+            .getResourceAsStream("payload.xml")!!.use { createDocument(it).shouldBeRight() }
+        val signature = document.retrieveSignatureElement().shouldBeRight()
         val validator = SignatureValidator()
-        validator.validate(document).shouldBeRight(Unit)
-        validator.verifyAndGetCertificate(document).shouldBeRight(document.retrievePublicX509Certificate().shouldBeRight())
+        validator.validate(signature).shouldBeRight(Unit)
+        validator.verifyAndGetCertificate(signature).shouldBeRight(signature.retrievePublicX509Certificate().shouldBeRight())
     }
 
     "A false signature check is a typed signature rejection" {

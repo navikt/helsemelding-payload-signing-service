@@ -1,29 +1,24 @@
 package no.nav.helsemelding.payloadsigning.verify.util
 
-import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.arrow.core.shouldBeLeft
+import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeInstanceOf
 import org.xml.sax.SAXException
-import java.io.ByteArrayInputStream
 
 class XMLUtilSpec : StringSpec({
 
-    "createDocument rejects documents containing a doctype declaration" {
-        val xxe = """
-            <?xml version="1.0"?>
-            <!DOCTYPE foo [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
-            <foo>&xxe;</foo>
-        """.trimIndent()
+    "createDocument returns a SAX error for documents containing a doctype declaration" {
+        val xml = "<!DOCTYPE foo><foo/>"
 
-        shouldThrow<SAXException> {
-            createDocument(ByteArrayInputStream(xxe.toByteArray()))
-        }
+        createDocument(xml.byteInputStream()).shouldBeLeft().shouldBeInstanceOf<SAXException>()
     }
 
     "createDocument parses namespace-aware XML" {
         val xml = """<a:foo xmlns:a="urn:test"><a:bar>baz</a:bar></a:foo>"""
 
-        val document = createDocument(ByteArrayInputStream(xml.toByteArray()))
+        val document = createDocument(xml.byteInputStream()).shouldBeRight()
 
         document.documentElement.namespaceURI shouldBe "urn:test"
         document.getElementsByTagNameNS("urn:test", "bar").length shouldBe 1

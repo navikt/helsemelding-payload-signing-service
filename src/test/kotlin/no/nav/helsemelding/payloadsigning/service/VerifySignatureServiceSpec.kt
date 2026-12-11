@@ -31,6 +31,7 @@ import no.nav.helsemelding.payloadsigning.verify.validation.certificate.Certific
 import org.apache.xml.security.utils.Constants
 import org.bouncycastle.asn1.x509.Extension
 import org.w3c.dom.Document
+import org.xml.sax.SAXParseException
 import java.security.cert.X509Certificate
 import java.util.Base64
 
@@ -65,7 +66,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
                 </RefDoc></Document>
             </MsgHead>
         """.trimIndent()
-        val document = createDocument(xml.byteInputStream())
+        val document = createDocument(xml.byteInputStream()).shouldBeRight()
         val signed = SigningService(testKeystore, "samhandler-2024").signXml(document).shouldBeRight()
         val request = baseRequest(signed.asByteArray())
         val ocsp = mockk<OcspStatusService>()
@@ -184,6 +185,16 @@ class VerifySignatureServiceSpec : PayloadTestBase({
         }
     }
 
+    "validateReadablePayload preserves the XML parser error when the payload is malformed" {
+        val verifySignatureService = VerifySignatureService(mockk(), ninResolver = mockk(), metadataReader = metadataReader)
+        val request = baseRequest(bytes = "<root>".toByteArray())
+
+        val failure = verifySignatureService.validateReadablePayload(request).shouldBeLeft()
+            .shouldBeInstanceOf<VerificationError.Xml>()
+        val cause = failure.cause.shouldBeInstanceOf<SAXParseException>()
+        failure.description shouldBe cause.message
+    }
+
     "validateReadablePayload registers SIGNATURE_CHECK_FAILED without certificate when the signature element is missing" {
         val verifySignatureService = VerifySignatureService(mockk(), ninResolver = mockk(), metadataReader = metadataReader)
         val payload: Payload = Fixtures.validCopaymentRequest().copy(bytes = "<unsigned/>".toByteArray())
@@ -215,7 +226,7 @@ class VerifySignatureServiceSpec : PayloadTestBase({
         val certificateValidator = mockk<CertificateValidator>()
         val ninResolver = mockk<NinResolver>()
         val verifySignatureService = VerifySignatureService(certificateValidator, ninResolver = ninResolver, metadataReader = metadataReader)
-        val document = createDocument(Fixtures.validCopaymentRequest().bytes!!.inputStream())
+        val document = createDocument(Fixtures.validCopaymentRequest().bytes!!.inputStream()).shouldBeRight()
         val keyInfo = document.getElementsByTagNameNS(Constants.SignatureSpecNS, Constants._TAG_KEYINFO).item(0)
         keyInfo.parentNode.removeChild(keyInfo)
         val request = baseRequest(bytes = document.asByteArray())

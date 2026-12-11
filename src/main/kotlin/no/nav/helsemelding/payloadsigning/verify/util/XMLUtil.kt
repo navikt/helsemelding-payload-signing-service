@@ -41,7 +41,7 @@ fun XMLSignature.retrievePublicX509Certificate(): Either<VerificationError, X509
         .bind()
 }
 
-fun createDocument(inputstream: InputStream): Document {
+fun createDocument(inputstream: InputStream): Either<Throwable, Document> = Either.catch {
     val dbf = DocumentBuilderFactory.newInstance()
     dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
     dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
@@ -51,5 +51,5 @@ fun createDocument(inputstream: InputStream): Document {
     dbf.isXIncludeAware = false
     dbf.isExpandEntityReferences = false
     dbf.isNamespaceAware = true
-    return dbf.newDocumentBuilder().parse(inputstream)
+    dbf.newDocumentBuilder().parse(inputstream)
 }

@@ -130,39 +130,27 @@ abstract class PayloadTestBase(body: PayloadTestBase.() -> Unit) : StringSpec() 
         pk: PrivateKey,
         asn1encodableNonce: ASN1Encodable
     ): BasicOCSPResp {
-        val digCalcProv = JcaDigestCalculatorProviderBuilder().setProvider(BouncyCastleProvider()).build()
-        return JcaBasicOCSPRespBuilder(
-            responder.issuerX500Principal
-        ).addResponse(
-            JcaCertificateID(
-                digCalcProv.get(
-                    CertificateID.HASH_SHA1
-                ),
-                responder,
-                responder.serialNumber
-            ),
-            CertificateStatus.GOOD
-        ).setResponseExtensions(
-            Extensions(
-                listOf(
-                    Extension(
-                        id_pkix_ocsp_nonce,
-                        false,
-                        DEROctetString(asn1encodableNonce)
-                    ),
-                    Extension(
-                        ssnPolicyID,
-                        true,
-                        ssn.toByteArray()
-                    )
-                ).toTypedArray()
+        return JcaBasicOCSPRespBuilder(responder.issuerX500Principal)
+            .addResponse(responderCertificateId(responder), CertificateStatus.GOOD)
+            .setResponseExtensions(responseExtensions(asn1encodableNonce, ssn))
+            .build(
+                JcaContentSignerBuilder(responder.sigAlgName).build(pk),
+                arrayOf(X509CertificateHolder(responder.encoded)),
+                Date.from(Instant.now())
             )
-        ).build(
-            JcaContentSignerBuilder(responder.sigAlgName).build(pk),
-            arrayOf(X509CertificateHolder(responder.encoded)),
-            Date.from(Instant.now())
-        )
     }
+
+    private fun responderCertificateId(responder: X509Certificate): CertificateID {
+        val digestProvider = JcaDigestCalculatorProviderBuilder().setProvider(BouncyCastleProvider()).build()
+        return JcaCertificateID(digestProvider.get(CertificateID.HASH_SHA1), responder, responder.serialNumber)
+    }
+
+    private fun responseExtensions(nonce: ASN1Encodable, ssn: String): Extensions = Extensions(
+        arrayOf(
+            Extension(id_pkix_ocsp_nonce, false, DEROctetString(nonce)),
+            Extension(ssnPolicyID, true, ssn.toByteArray())
+        )
+    )
 
     private fun configureOcspStatusService() {
         mockkConstructor(OcspStatusService::class, recordPrivateCalls = true, localToThread = false)
@@ -191,9 +179,9 @@ abstract class PayloadTestBase(body: PayloadTestBase.() -> Unit) : StringSpec() 
 
         private fun signedPayload(resource: String) = Payload(
             bytes = SigningService(testKeystore, "samhandler-2024").signXml(
-                createDocument(
-                    object {}::class.java.classLoader.getResource(resource)!!.openStream()
-                )
+                Fixtures::class.java.classLoader.getResourceAsStream(resource)!!.use {
+                    createDocument(it).getOrElse { cause -> throw cause }
+                }
             ).getOrElse { throw RuntimeException() }
                 .asByteArray()
         )
