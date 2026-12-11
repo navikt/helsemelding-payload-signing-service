@@ -11,6 +11,7 @@ import no.nav.helsemelding.payloadsigning.verify.ocspstatus.CertificateMetadataR
 import no.nav.helsemelding.payloadsigning.verify.util.createDocument
 import no.nav.helsemelding.payloadsigning.verify.util.retrieveSignatureElement
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateValidator
+import org.w3c.dom.Document
 import java.security.cert.X509Certificate
 
 class VerifySignatureService(
@@ -21,14 +22,10 @@ class VerifySignatureService(
 ) {
 
     suspend fun validateReadablePayload(request: PayloadRequest): Either<VerificationError, Payload> = either {
-        val document = Either.catch { createDocument(request.bytes.inputStream()) }
-            .mapLeft { VerificationError.Xml(it.message ?: "Invalid XML payload", it) }
-            .bind()
+        val document = parsePayloadDocument(request.bytes).bind()
         val signature = document.retrieveSignatureElement().bind()
         val certificate = signatureValidator.verifyAndGetCertificate(signature).bind()
-        certificateValidator.validateCertificate(certificate)
-            .mapLeft { it.withCertificateSerialNumber(certificate) }
-            .bind()
+        validateSigningCertificate(certificate).bind()
         val classified = metadataReader.classify(certificate).bind()
         val signedByOrg = metadataReader.organizationNumber(certificate, classified.type).bind()
         val signedByPid = ninResolver.resolveClassified(document, classified).bind()
@@ -38,6 +35,14 @@ class VerifySignatureService(
             signedByOrg = signedByOrg
         )
     }
+
+    private fun parsePayloadDocument(bytes: ByteArray): Either<VerificationError.Xml, Document> =
+        Either.catch { createDocument(bytes.inputStream()) }
+            .mapLeft { VerificationError.Xml(it.message ?: "Invalid XML payload", it) }
+
+    private suspend fun validateSigningCertificate(certificate: X509Certificate): Either<VerificationError, Unit> =
+        certificateValidator.validateCertificate(certificate)
+            .mapLeft { it.withCertificateSerialNumber(certificate) }
 
     private fun VerificationError.withCertificateSerialNumber(certificate: X509Certificate): VerificationError =
         if (this is VerificationError.Certificate) {
