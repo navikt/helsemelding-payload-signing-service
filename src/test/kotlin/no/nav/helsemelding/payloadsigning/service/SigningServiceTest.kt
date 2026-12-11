@@ -13,7 +13,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 class SigningServiceTest : StringSpec({
 
     "signXml should return a signed document" {
-        val keyStoreManager = KeyStoreManager(*config().keyStore.toTypedArray())
+        val keyStoreManager = KeyStoreManager(*config().keyStoreConfigs.toTypedArray())
         val signingService = SigningService(keyStoreManager)
 
         val unsignedXmlStream =

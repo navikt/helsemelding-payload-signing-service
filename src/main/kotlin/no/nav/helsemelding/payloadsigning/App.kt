@@ -17,6 +17,14 @@ import no.nav.helsemelding.payloadsigning.plugin.configureRoutes
 import no.nav.helsemelding.payloadsigning.plugin.installContentNegotiation
 import no.nav.helsemelding.payloadsigning.service.ProcessingService
 import no.nav.helsemelding.payloadsigning.service.SigningService
+import no.nav.helsemelding.payloadsigning.service.VerifySignatureService
+import no.nav.helsemelding.payloadsigning.verify.helseid.HelseIdTokenValidator
+import no.nav.helsemelding.payloadsigning.verify.helseid.NinResolver
+import no.nav.helsemelding.payloadsigning.verify.ocspstatus.CertificateMetadataReader
+import no.nav.helsemelding.payloadsigning.verify.ocspstatus.OcspStatusService
+import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLChecker
+import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLRetriever
+import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateValidator
 
 private val log = KotlinLogging.logger {}
 
@@ -25,11 +33,37 @@ fun main() = SuspendApp {
         resourceScope {
             val deps = dependencies()
 
+            val keyStoreManager = KeyStoreManager(*config().keyStoreConfigs.toTypedArray())
+            val signingService = SigningService(keyStoreManager)
+            val certificateAuthorities = config().certificateAuthorities
+            val metadataReader = CertificateMetadataReader(config().certificateMetadata)
+            val certificateValidator = CertificateValidator(
+                crlChecker = CRLChecker(
+                    crlRetriever = CRLRetriever(
+                        httpClient = deps.verificationHttpClient,
+                        issuerList = certificateAuthorities.filter { it.crlUrl != null }.associate { it.dn to it.crlUrl!! }
+                    )
+                )
+            )
+
+            val helseIdTokenValidator = HelseIdTokenValidator()
+            val ocspStatusService = OcspStatusService(deps.verificationHttpClient, keyStoreManager, certificateAuthorities, metadataReader)
+            val verifySignatureService = VerifySignatureService(
+                certificateValidator,
+                ninResolver = NinResolver(helseIdTokenValidator, ocspStatusService),
+                metadataReader = metadataReader
+            )
+            val processingService = ProcessingService(signingService, verifySignatureService)
+
             server(
                 Netty,
                 port = config().server.port.value,
                 preWait = config().server.preWait,
-                module = payloadProcessingModule(deps.meterRegistry)
+                module = payloadProcessingModule(
+                    processingService,
+                    deps.meterRegistry,
+                    { helseIdTokenValidator.checkJwksConnection() }
+                )
             )
 
             awaitCancellation()
@@ -39,18 +73,17 @@ fun main() = SuspendApp {
 }
 
 internal fun payloadProcessingModule(
-    meterRegistry: PrometheusMeterRegistry
+    processingService: ProcessingService,
+    meterRegistry: PrometheusMeterRegistry,
+    helseId: () -> Unit
 ): Application.() -> Unit {
-    val keyStoreManager = KeyStoreManager(*config().keyStore.toTypedArray())
-    val signingService = SigningService(keyStoreManager)
-    val processingService = ProcessingService(signingService)
-
     return {
         installContentNegotiation()
         configureAuthentication()
         configureMetrics(meterRegistry)
-        configureRoutes(processingService, meterRegistry)
+        configureRoutes(processingService, meterRegistry, helseId)
     }
 }
 
-private fun logError(t: Throwable) = log.error { "Shutdown Helsemelding payload signing service due to: ${t.stackTraceToString()}" }
+private fun logError(t: Throwable) =
+    log.error { "Shutdown Helsemelding payload signing service due to: ${t.stackTraceToString()}" }

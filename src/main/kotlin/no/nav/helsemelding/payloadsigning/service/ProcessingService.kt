@@ -2,10 +2,11 @@ package no.nav.helsemelding.payloadsigning.service
 
 import arrow.core.Either
 import arrow.core.raise.either
-import arrow.core.right
 import io.github.oshai.kotlinlogging.KotlinLogging
 import no.nav.helsemelding.payloadsigning.model.PayloadRequest
 import no.nav.helsemelding.payloadsigning.model.PayloadResponse
+import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
+import no.nav.helsemelding.payloadsigning.verify.model.model.IncomingPayloadResponse
 import org.w3c.dom.Document
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -23,12 +24,14 @@ sealed interface ProcessingError {
 }
 
 class ProcessingService(
-    val signingService: SigningService
+    val signingService: SigningService,
+    val verifySignatureService: VerifySignatureService
 ) {
-    fun processIncoming(request: PayloadRequest): Either<ProcessingError, PayloadResponse> =
-        PayloadResponse(request.bytes)
-            .right()
-            .also { log.info { "Processing incoming payload..." } }
+    suspend fun processIncoming(request: PayloadRequest): Either<VerificationError, IncomingPayloadResponse> =
+        verifySignatureService.validateReadablePayload(request).map {
+            log.info { "Payload signature verified" }
+            IncomingPayloadResponse.success(it)
+        }
 
     fun processOutgoing(request: PayloadRequest): Either<ProcessingError, PayloadResponse> =
         either {

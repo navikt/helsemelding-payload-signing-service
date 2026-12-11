@@ -1,0 +1,172 @@
+package no.nav.helsemelding.payloadsigning.verify.validation.certificate
+
+import arrow.core.Either
+import arrow.core.raise.either
+import arrow.core.raise.ensure
+import arrow.core.raise.ensureNotNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import no.nav.helsemelding.payloadsigning.config
+import no.nav.helsemelding.payloadsigning.keystore.KeyStoreManager
+import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.slf4j.LoggerFactory
+import java.math.BigInteger
+import java.security.Provider
+import java.security.cert.CRLReason
+import java.security.cert.X509CRL
+import java.security.cert.X509Certificate
+import java.time.Clock
+import java.time.Instant
+import java.util.Date
+
+class CRLChecker internal constructor(
+    private val crlRetriever: CRLRetriever,
+    trustStore: KeyStoreManager,
+    private val provider: Provider,
+    private val clock: Clock
+) {
+    constructor(
+        crlRetriever: CRLRetriever,
+        trustStore: KeyStoreManager = KeyStoreManager(config().trustStore),
+        provider: Provider = BouncyCastleProvider()
+    ) : this(crlRetriever, trustStore, provider, Clock.systemUTC())
+
+    private class CachedIssuer(val name: X500Name, val url: String, var snapshot: Snapshot) {
+        val refreshLock = Mutex()
+    }
+    private data class Snapshot(val file: X509CRL?, val updated: Instant, val validationError: VerificationError.Crl? = null)
+
+    private val log = LoggerFactory.getLogger(CRLChecker::class.java)
+    private val crlMaximumAgeInSeconds: Long = 3600L
+    private val trustedCertificates: Set<X509Certificate> =
+        trustStore.getTrustedRootCerts() + trustStore.getIntermediateCerts()
+
+    @Volatile
+    private var crlList: List<CachedIssuer>? = null
+    private val initLock = Mutex()
+
+    private suspend fun getCrlList(): List<CachedIssuer> {
+        crlList?.let { return it }
+        return initLock.withLock {
+            crlList ?: crlRetriever.updateAllCRLs().map(::initializeCache).also { crlList = it }
+        }
+    }
+
+    private fun initializeCache(crl: CRL): CachedIssuer {
+        val file = crl.file
+        val error = if (file == null) {
+            crl.validationError
+        } else {
+            validateCRL(crl.x500Name, file).fold(
+                ifLeft = {
+                    log.warn("CRL validation for ${crl.x500Name} failed at startup!")
+                    it
+                },
+                ifRight = { null }
+            )
+        }
+        return CachedIssuer(crl.x500Name, crl.url, Snapshot(file, crl.updated, error))
+    }
+
+    suspend fun getCRLRevocationInfo(issuer: String, serialNumber: BigInteger): Either<VerificationError, Unit> = either {
+        val issuerName = Either.catch { X500Name(issuer) }
+            .mapLeft { VerificationError.Unexpected(it.message ?: "Invalid certificate issuer", it) }
+            .bind()
+        val file = getCRLFile(issuerName).bind()
+        val revoked = Either.catch { file.getRevokedCertificate(serialNumber) }
+            .mapLeft { VerificationError.Crl("Could not read CRL for $issuerName", it) }
+            .bind()
+        if (revoked != null) {
+            val message = "Certificate revoked: serial number <$serialNumber> revoked with reason <${revoked.revocationReason}> at <${revoked.revocationDate}>"
+            when (revoked.revocationReason) {
+                CRLReason.CERTIFICATE_HOLD -> raise(VerificationError.Crl(message))
+                else -> raise(VerificationError.Certificate(message))
+            }
+        }
+    }
+
+    private suspend fun getCRLFile(issuer: X500Name): Either<VerificationError, X509CRL> = either {
+        val entries = Either.catch { getCrlList() }
+            .mapLeft { VerificationError.Unexpected(it.message ?: "Could not initialize CRLs", it) }
+            .bind()
+        val crl = ensureNotNull(entries.firstOrNull { it.name == issuer }) {
+            VerificationError.Crl("Issuer $issuer is not supported. Add the issuer to the CRL list to support it")
+        }
+        crl.refreshLock.withLock {
+            if (needsUpdate(crl.snapshot)) {
+                refresh(crl).onRight { crl.snapshot = it }
+            }
+            val snapshot = crl.snapshot
+            snapshot.validationError?.let { raise(it) }
+            val file = ensureNotNull(snapshot.file) {
+                VerificationError.Crl("CRL for $issuer is unavailable after update")
+            }
+            validateCRL(crl.name, file).bind()
+            file
+        }
+    }
+
+    private fun needsUpdate(snapshot: Snapshot): Boolean =
+        snapshot.file == null ||
+            snapshot.file.nextUpdate?.before(Date.from(clock.instant())) == true ||
+            !snapshot.updated.isAfter(clock.instant().minusSeconds(crlMaximumAgeInSeconds))
+
+    private suspend fun refresh(crl: CachedIssuer): Either<VerificationError, Snapshot> = either {
+        val downloadedCrl = crlRetriever.updateCRL(crl.url).bind()
+        validateCRL(crl.name, downloadedCrl).bind()
+        Snapshot(downloadedCrl, clock.instant())
+    }.onLeft {
+        log.warn("Failed to update CRL for ${crl.name}!")
+    }
+
+    private fun validateCRL(issuer: X500Name, crlFile: X509CRL): Either<VerificationError.Crl, Unit> = either {
+        val issuerCertificate = ensureNotNull(
+            trustedCertificates.firstOrNull { X500Name(it.subjectX500Principal.name) == issuer }
+        ) {
+            VerificationError.Crl("Could not find CA certificate for issuer $issuer in truststore. Cannot verify CRL signature")
+        }
+        validateCrlSignature(issuer, crlFile, issuerCertificate, provider).bind()
+        validateValidityWindow(issuer, crlFile, clock.instant()).bind()
+    }
+}
+
+data class CRL(
+    val x500Name: X500Name,
+    val url: String,
+    var file: X509CRL?,
+    var updated: Instant = Instant.now(),
+    var validationError: VerificationError.Crl? = null
+)
+
+private fun validateCrlSignature(
+    expectedIssuer: X500Name,
+    crlFile: X509CRL,
+    issuerCertificate: X509Certificate,
+    provider: Provider
+): Either<VerificationError.Crl, Unit> = either {
+    val issuer = Either.catch { crlFile.issuerX500Principal.name }
+        .mapLeft { VerificationError.Crl("Could not read CRL issuer for $expectedIssuer", it) }
+        .bind()
+    ensure(expectedIssuer == X500Name(issuer)) {
+        VerificationError.Crl("CRL file issued by $issuer, but expected $expectedIssuer! This should not happen!")
+    }
+    Either.catch { crlFile.verify(issuerCertificate.publicKey, provider.name) }
+        .mapLeft {
+            VerificationError.Crl(
+                "Could not verify CRL signature for $expectedIssuer against CA certificate <${issuerCertificate.subjectX500Principal.name}>",
+                it
+            )
+        }.bind()
+}
+
+private fun validateValidityWindow(issuer: X500Name, file: X509CRL, time: Instant): Either<VerificationError.Crl, Unit> = either {
+    val now = Date.from(time)
+    ensure(file.nextUpdate?.before(now) != true) {
+        VerificationError.Crl("CRL for $issuer has expired (nextUpdate <${file.nextUpdate}>)")
+    }
+    ensure(!file.thisUpdate.after(now)) {
+        VerificationError.Crl("CRL for $issuer is not yet valid (thisUpdate <${file.thisUpdate}>)")
+    }
+}
