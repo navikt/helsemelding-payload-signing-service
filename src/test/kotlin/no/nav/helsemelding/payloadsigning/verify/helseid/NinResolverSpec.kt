@@ -43,7 +43,7 @@ class NinResolverSpec : StringSpec({
         pid = pid,
         scopes = scopes,
         audiences = audiences,
-        algo = JWSAlgorithm.RS256,
+        algorithm = JWSAlgorithm.RS256,
         type = JOSEObjectType.JWT
     )
 

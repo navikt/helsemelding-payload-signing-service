@@ -61,7 +61,7 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
         scopes: List<String> = listOf(HelseIdTokenValidator.SUPPORTED_SCOPES.first()),
         audiences: List<String> = listOf(HelseIdTokenValidator.SUPPORTED_AUDIENCE.first()),
         errMsg: String? = null,
-        algo: JWSAlgorithm = JWSAlgorithm.RS256,
+        algorithm: JWSAlgorithm = JWSAlgorithm.RS256,
         type: JOSEObjectType = JOSEObjectType.JWT,
         jwk: JWK? = null,
         messageGenerationLagSec: Long = 0L
@@ -73,7 +73,7 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
                     pid = "01010000110",
                     scopes = scopes,
                     audiences = audiences,
-                    algo = algo,
+                    algorithm = algorithm,
                     type = type
                 ).toByteArray()
             } else {
@@ -82,7 +82,7 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
                     pid = "01010000110",
                     scopes = scopes,
                     audiences = audiences,
-                    algo = algo,
+                    algorithm = algorithm,
                     type = type
                 ).toByteArray()
             }
@@ -176,7 +176,7 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
             validator,
             jwk = jwk,
             errMsg = "Token is not signed with an approved algorithm",
-            algo = JWSAlgorithm.HS256
+            algorithm = JWSAlgorithm.HS256
         )
     }
 
@@ -350,8 +350,8 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
     "low-level verification still accepts signatures made with local EC and symmetric keys" {
         val ec = ECKeyGenerator(Curve.P_256).algorithm(JWSAlgorithm.ES256).generate()
         val secret = OctetSequenceKeyGenerator(256).algorithm(JWSAlgorithm.HS256).generate()
-        val ecToken = helseIDCreator.getToken(jwk = ec, pid = "pid", algo = JWSAlgorithm.ES256)
-        val macToken = helseIDCreator.getToken(jwk = secret, pid = "pid", algo = JWSAlgorithm.HS256)
+        val ecToken = helseIDCreator.getToken(jwk = ec, pid = "pid", algorithm = JWSAlgorithm.ES256)
+        val macToken = helseIDCreator.getToken(jwk = secret, pid = "pid", algorithm = JWSAlgorithm.HS256)
 
         SignedJWT.parse(ecToken).verify(JWKSource { _, _ -> listOf(ec.toPublicJWK()) }).shouldBeRight(true)
         SignedJWT.parse(macToken).verify(JWKSource { _, _ -> listOf(secret) }).shouldBeRight(true)

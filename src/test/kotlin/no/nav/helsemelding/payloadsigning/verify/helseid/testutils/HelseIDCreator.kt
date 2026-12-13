@@ -59,11 +59,11 @@ class HelseIDCreator(pathToKeystore: String, keystoreType: String = "jks", priva
         pid: String?,
         audiences: List<String> = listOf(HelseIdTokenValidator.SUPPORTED_AUDIENCE.first()),
         scopes: List<String> = listOf(HelseIdTokenValidator.SUPPORTED_SCOPES.first()),
-        algo: JWSAlgorithm = JWSAlgorithm.RS256,
+        algorithm: JWSAlgorithm = JWSAlgorithm.RS256,
         type: JOSEObjectType = JOSEObjectType.JWT,
         jwk: JWK? = null
     ): String {
-        return getSignedJWT(alias, pid, audiences, scopes, algo, type, jwk).serialize()
+        return getSignedJWT(alias, pid, audiences, scopes, algorithm, type, jwk).serialize()
     }
 
     private fun getSignedJWT(
@@ -71,10 +71,23 @@ class HelseIDCreator(pathToKeystore: String, keystoreType: String = "jks", priva
         pid: String?,
         audiences: List<String>,
         scopes: List<String>,
-        algo: JWSAlgorithm,
+        algorithm: JWSAlgorithm,
         type: JOSEObjectType,
         jwk: JWK?
     ): SignedJWT {
+        val claimsSet = createClaimSet(pid, audiences, scopes)
+        return when {
+            alias != null -> signWithCertificate(alias, algorithm, type, claimsSet)
+            jwk != null -> signWithJWK(algorithm, type, jwk, claimsSet)
+            else -> throw IllegalArgumentException("need alias or jwk to sign")
+        }
+    }
+
+    private fun createClaimSet(
+        pid: String?,
+        audiences: List<String>,
+        scopes: List<String>
+    ): JWTClaimsSet? {
         val now = Date()
         val expirationTime = Date(now.time + MS_IN_A_DAY * EXPIRATION_DAYS)
         val clientId = UUID.randomUUID().toString()
@@ -100,38 +113,46 @@ class HelseIDCreator(pathToKeystore: String, keystoreType: String = "jks", priva
                 scopes
             )
             .build()
-        return when {
-            alias != null -> {
-                val certificate = SecurityUtils.getCertificate(keyStore, alias)
-                val signedJWT = SignedJWT(
-                    JWSHeader.Builder(algo)
-                        .type(type)
-                        .keyID(X509Utils.thumbprintHex(certificate, "SHA-1"))
-                        .x509CertSHA256Thumbprint(Base64URL.encode(X509Utils.thumbprint(certificate)))
-                        .build(),
-                    claimsSet
-                )
-                doSign(signedJWT, alias)
-            }
+        return claimsSet
+    }
 
-            jwk != null -> {
-                val signedJWT = SignedJWT(
-                    JWSHeader.Builder(algo)
-                        .type(type)
-                        .keyID(jwk.keyID)
-                        .x509CertSHA256Thumbprint(jwk.computeThumbprint())
-                        .build(),
-                    claimsSet
-                )
-                doSign(signedJWT, jwk)
-            }
+    private fun signWithJWK(
+        algorithm: JWSAlgorithm,
+        type: JOSEObjectType,
+        jwk: JWK,
+        claimsSet: JWTClaimsSet?
+    ): SignedJWT {
+        val signedJWT = SignedJWT(
+            JWSHeader.Builder(algorithm)
+                .type(type)
+                .keyID(jwk.keyID)
+                .x509CertSHA256Thumbprint(jwk.computeThumbprint())
+                .build(),
+            claimsSet
+        )
+        return doSign(signedJWT, jwk)
+    }
 
-            else -> throw IllegalArgumentException("need alias or jwk to sign")
-        }
+    private fun signWithCertificate(
+        alias: String,
+        algorithm: JWSAlgorithm,
+        type: JOSEObjectType,
+        claimsSet: JWTClaimsSet?
+    ): SignedJWT {
+        val certificate = SecurityUtils.getCertificate(keyStore, alias)
+        val signedJWT = SignedJWT(
+            JWSHeader.Builder(algorithm)
+                .type(type)
+                .keyID(X509Utils.thumbprintHex(certificate, "SHA-1"))
+                .x509CertSHA256Thumbprint(Base64URL.encode(X509Utils.thumbprint(certificate)))
+                .build(),
+            claimsSet
+        )
+        return doSign(signedJWT, alias)
     }
 
     private fun <T : JWSObject?> doSign(jwsObject: T, alias: String): T {
-        val signer: JWSSigner = signerWithCertificate(alias)
+        val signer: JWSSigner = signWithCertificate(alias)
         try {
             jwsObject!!.sign(signer)
         } catch (e: JOSEException) {
@@ -150,7 +171,7 @@ class HelseIDCreator(pathToKeystore: String, keystoreType: String = "jks", priva
         return jwsObject
     }
 
-    private fun signerWithCertificate(alias: String): JWSSigner =
+    private fun signWithCertificate(alias: String): JWSSigner =
         RSASSASigner(SecurityUtils.getPrivateKey(keyStore, password, alias))
 
     private fun signer(jwk: JWK): JWSSigner =
