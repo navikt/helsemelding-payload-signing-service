@@ -44,6 +44,8 @@ private val log = KotlinLogging.logger {}
 
 internal data class ValidatedOcspResponse(val basic: BasicOCSPResp, val single: SingleResp)
 
+private const val OCSP_REQUEST_SIGNING_ALGORITHM = "SHA256WITHRSAENCRYPTION"
+
 class OcspStatusService(
     val httpClient: HttpClient,
     val signingKeyStoreManager: KeyStoreManager,
@@ -81,7 +83,7 @@ class OcspStatusService(
             builder.setRequestorName(GeneralName(GeneralName.directoryName, requestSigningCertificate.subjectX500Principal.name))
             val digests = JcaDigestCalculatorProviderBuilder().setProvider(bcProvider).build()
             builder.addRequest(JcaCertificateID(digests.get(CertificateID.HASH_SHA1), issuerCertificate, subjectCertificate.serialNumber))
-            val signer = JcaContentSignerBuilder("SHA256WITHRSAENCRYPTION").setProvider(bcProvider).build(requestSigningKey)
+            val signer = JcaContentSignerBuilder(OCSP_REQUEST_SIGNING_ALGORITHM).setProvider(bcProvider).build(requestSigningKey)
             val signingAlias = signingKeyStoreManager.getCertificateAlias(requestSigningCertificate)
             val signingChain = signingKeyStoreManager.getCertificateChain(signingAlias).mapLeft(::requestFailure).bind()
             builder.build(signer, signingChain).also { log.debug { "OCSP Request created" } }
