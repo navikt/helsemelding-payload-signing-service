@@ -1,6 +1,7 @@
 package no.nav.helsemelding.payloadsigning.verify.ocspstatus
 
 import arrow.core.Either
+import arrow.core.raise.catch
 import arrow.core.raise.either
 import io.github.oshai.kotlinlogging.KotlinLogging
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
@@ -79,15 +80,22 @@ internal fun getSSN(response: ValidatedOcspResponse): Either<VerificationError, 
     ssn
 }
 
-private fun getSSN(ssnExtension: Extension?): Either<VerificationError, String> {
-    ssnExtension ?: return Either.Right("".also { log.warn { "OCSP national identity number extension is null" } })
-    return Either.catch {
-        String(ssnExtension.extnValue.encoded).replace(Regex("\\D"), "")
-    }.mapLeft {
-        if (it is IOException) {
-            VerificationError.OcspValidation("Failed to extract SSN", it)
-        } else {
-            VerificationError.OcspUnavailable(it.message ?: "Unknown error during OCSP request", it)
-        }
+private fun getSSN(ssnExtension: Extension?): Either<VerificationError, String> = either {
+    catch({
+        ssnExtension?.extnValue?.encoded?.decodeToString()?.filter(Char::isDigit)
+    }) {
+        raise(
+            if (it is IOException) {
+                VerificationError.OcspValidation("Failed to extract SSN", it)
+            } else {
+                VerificationError.OcspUnavailable(
+                    it.message ?: "Unknown error during OCSP request",
+                    it
+                )
+            },
+        )
+    } ?: run {
+        log.warn { "OCSP national identity number extension is null" }
+        ""
     }
 }
