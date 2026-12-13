@@ -1,5 +1,6 @@
 package no.nav.helsemelding.payloadsigning.verify.helseid.testutils
 
+import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.security.NoSuchAlgorithmException
 import java.security.cert.CertificateEncodingException
@@ -24,12 +25,13 @@ object X509Utils {
 
     fun thumbprint(certificate: X509Certificate, algorithm: String = SHA256): ByteArray =
         try {
-            val md = MessageDigest.getInstance(algorithm)
-            md.digest(certificate.encoded)
-        } catch (e: NoSuchAlgorithmException) {
-            throw SecurityException("failed to get certificate's thumbprint", e)
-        } catch (e: CertificateEncodingException) {
-            throw SecurityException("failed to get certificate's thumbprint", e)
+            MessageDigest.getInstance(algorithm).digest(certificate.encoded)
+        } catch (e: GeneralSecurityException) {
+            throw when (e) {
+                is NoSuchAlgorithmException, is CertificateEncodingException ->
+                    SecurityException("failed to get certificate's thumbprint", e)
+                else -> e
+            }
         }
 
     private fun getName(principal: X500Principal): String = principal.getName(X500Principal.RFC1779)
