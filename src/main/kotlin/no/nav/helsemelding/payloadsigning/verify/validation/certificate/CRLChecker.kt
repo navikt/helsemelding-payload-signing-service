@@ -16,6 +16,7 @@ import java.math.BigInteger
 import java.security.Provider
 import java.security.cert.CRLReason
 import java.security.cert.X509CRL
+import java.security.cert.X509CRLEntry
 import java.security.cert.X509Certificate
 import java.time.Clock
 import java.time.Instant
@@ -71,41 +72,64 @@ class CRLChecker internal constructor(
     }
 
     suspend fun getCRLRevocationInfo(issuer: String, serialNumber: BigInteger): Either<VerificationError, Unit> = either {
-        val issuerName = Either.catch { X500Name(issuer) }
+        val issuerName = parseIssuerName(issuer).bind()
+        val crl = getCRLFile(issuerName).bind()
+        val entry = findRevocationEntry(crl, issuerName, serialNumber).bind()
+        if (entry != null) raise(revocationError(serialNumber, entry))
+    }
+
+    private fun parseIssuerName(issuer: String): Either<VerificationError.Unexpected, X500Name> =
+        Either.catch { X500Name(issuer) }
             .mapLeft { VerificationError.Unexpected(it.message ?: "Invalid certificate issuer", it) }
-            .bind()
-        val file = getCRLFile(issuerName).bind()
-        val revoked = Either.catch { file.getRevokedCertificate(serialNumber) }
-            .mapLeft { VerificationError.Crl("Could not read CRL for $issuerName", it) }
-            .bind()
-        if (revoked != null) {
-            val message = "Certificate revoked: serial number <$serialNumber> revoked with reason <${revoked.revocationReason}> at <${revoked.revocationDate}>"
-            when (revoked.revocationReason) {
-                CRLReason.CERTIFICATE_HOLD -> raise(VerificationError.Crl(message))
-                else -> raise(VerificationError.Certificate(message))
-            }
+
+    private fun findRevocationEntry(
+        crl: X509CRL,
+        issuer: X500Name,
+        serialNumber: BigInteger
+    ): Either<VerificationError.Crl, X509CRLEntry?> =
+        Either.catch { crl.getRevokedCertificate(serialNumber) }
+            .mapLeft { VerificationError.Crl("Could not read CRL for $issuer", it) }
+
+    private fun revocationError(serialNumber: BigInteger, entry: X509CRLEntry): VerificationError {
+        val reason = entry.revocationReason
+        val message = "Certificate revoked: serial number <$serialNumber> revoked with reason <$reason> at <${entry.revocationDate}>"
+        return when (reason) {
+            CRLReason.CERTIFICATE_HOLD -> VerificationError.Crl(message)
+            else -> VerificationError.Certificate(message)
         }
     }
 
     private suspend fun getCRLFile(issuer: X500Name): Either<VerificationError, X509CRL> = either {
+        val cachedIssuer = findCachedIssuer(issuer).bind()
+        cachedIssuer.refreshLock.withLock {
+            refreshIfNeeded(cachedIssuer)
+            validatedCachedFile(cachedIssuer, issuer).bind()
+        }
+    }
+
+    private suspend fun findCachedIssuer(issuer: X500Name): Either<VerificationError, CachedIssuer> = either {
         val entries = Either.catch { getCrlList() }
             .mapLeft { VerificationError.Unexpected(it.message ?: "Could not initialize CRLs", it) }
             .bind()
-        val crl = ensureNotNull(entries.firstOrNull { it.name == issuer }) {
+        ensureNotNull(entries.firstOrNull { it.name == issuer }) {
             VerificationError.Crl("Issuer $issuer is not supported. Add the issuer to the CRL list to support it")
         }
-        crl.refreshLock.withLock {
-            if (needsUpdate(crl.snapshot)) {
-                refresh(crl).onRight { crl.snapshot = it }
-            }
-            val snapshot = crl.snapshot
-            snapshot.validationError?.let { raise(it) }
-            val file = ensureNotNull(snapshot.file) {
-                VerificationError.Crl("CRL for $issuer is unavailable after update")
-            }
-            validateCRL(crl.name, file).bind()
-            file
+    }
+
+    private suspend fun refreshIfNeeded(cachedIssuer: CachedIssuer) {
+        if (needsUpdate(cachedIssuer.snapshot)) {
+            refresh(cachedIssuer).onRight { cachedIssuer.snapshot = it }
         }
+    }
+
+    private fun validatedCachedFile(cachedIssuer: CachedIssuer, requestedIssuer: X500Name): Either<VerificationError.Crl, X509CRL> = either {
+        val snapshot = cachedIssuer.snapshot
+        snapshot.validationError?.let { raise(it) }
+        val file = ensureNotNull(snapshot.file) {
+            VerificationError.Crl("CRL for $requestedIssuer is unavailable after update")
+        }
+        validateCRL(cachedIssuer.name, file).bind()
+        file
     }
 
     private fun needsUpdate(snapshot: Snapshot): Boolean =
