@@ -25,6 +25,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import no.nav.helsemelding.payloadsigning.keystore.KeyStoreManager
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
+import no.nav.helsemelding.payloadsigning.verify.util.toJavaDate
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.testutils.CRLTestFactory
 import no.nav.helsemelding.payloadsigning.verify.validation.certificate.testutils.TestUtil.Companion.createInMemoryKeyStoreConfigMock
 import org.bouncycastle.asn1.x500.X500Name
@@ -34,13 +35,14 @@ import java.math.BigInteger
 import java.security.cert.X509CRL
 import java.security.cert.X509CRLEntry
 import java.security.cert.X509Certificate
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneOffset
 import java.util.Date
 import javax.security.auth.x500.X500Principal
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 class CRLCheckerSpec : StringSpec({
 
@@ -60,30 +62,30 @@ class CRLCheckerSpec : StringSpec({
     }
 
     "A correctly signed CRL with no revoked certificates passes validation" {
-        val now = Date()
+        val now = Clock.System.now()
         val crlFile = CRLTestFactory.generateCrl(
             issuer = issuer,
             signingKeyPair = caKeyPair,
-            thisUpdate = Date(now.time - 60_000),
-            nextUpdate = Date(now.time + 3_600_000)
+            thisUpdate = now - 1.minutes,
+            nextUpdate = now + 1.hours
         )
-        val crl = CRL(issuer, "url", crlFile, Instant.now())
+        val crl = CRL(issuer, "url", crlFile, now)
         val checker = CRLChecker(buildRetriever(crl), trustStore)
 
         checker.getCRLRevocationInfo(issuer.toString(), BigInteger.valueOf(123)).shouldBeRight()
     }
 
     "A correctly signed CRL with revoked certificate returns a certificate revoked error" {
-        val now = Date()
+        val now = Clock.System.now()
         val revokedSerial = BigInteger.valueOf(42)
         val crlFile = CRLTestFactory.generateCrl(
             issuer = issuer,
             signingKeyPair = caKeyPair,
-            thisUpdate = Date(now.time - 60_000),
-            nextUpdate = Date(now.time + 3_600_000),
-            revoked = listOf(revokedSerial to Date())
+            thisUpdate = now - 1.minutes,
+            nextUpdate = now + 1.hours,
+            revoked = listOf(revokedSerial to now)
         )
-        val crl = CRL(issuer, "url", crlFile, Instant.now())
+        val crl = CRL(issuer, "url", crlFile, now)
         val checker = CRLChecker(buildRetriever(crl), trustStore)
 
         checker.getCRLRevocationInfo(issuer.toString(), revokedSerial).shouldBeLeft()
@@ -93,13 +95,13 @@ class CRLCheckerSpec : StringSpec({
     }
 
     "Certificate hold returns a CRL error instead of a certificate error" {
-        val now = Date()
+        val now = Clock.System.now()
         val revokedSerial = BigInteger.valueOf(42)
         val crlFile = CRLTestFactory.generateCrl(
             issuer = issuer,
             signingKeyPair = caKeyPair,
-            thisUpdate = Date(now.time - 60_000),
-            nextUpdate = Date(now.time + 3_600_000),
+            thisUpdate = now - 1.minutes,
+            nextUpdate = now + 1.hours,
             revoked = listOf(revokedSerial to now),
             revocationReason = CRLReason.certificateHold
         )
@@ -112,15 +114,15 @@ class CRLCheckerSpec : StringSpec({
     }
 
     "A CRL signed with the wrong CA key fails signature verification" {
-        val now = Date()
+        val now = Clock.System.now()
         val otherKeyPair = CRLTestFactory.generateKeyPair()
         val crlFile = CRLTestFactory.generateCrl(
             issuer = issuer,
             signingKeyPair = otherKeyPair, // signed with the wrong key
-            thisUpdate = Date(now.time - 60_000),
-            nextUpdate = Date(now.time + 3_600_000)
+            thisUpdate = now - 1.minutes,
+            nextUpdate = now + 1.hours
         )
-        val crl = CRL(issuer, "url", crlFile, Instant.now())
+        val crl = CRL(issuer, "url", crlFile, now)
         val checker = CRLChecker(buildRetriever(crl), trustStore)
 
         checker.getCRLRevocationInfo(issuer.toString(), BigInteger.valueOf(1)).shouldBeLeft()
@@ -130,14 +132,14 @@ class CRLCheckerSpec : StringSpec({
     }
 
     "An expired CRL is rejected even when the refresh fails" {
-        val now = Date()
+        val now = Clock.System.now()
         val crlFile = CRLTestFactory.generateCrl(
             issuer = issuer,
             signingKeyPair = caKeyPair,
-            thisUpdate = Date(now.time - 7_200_000),
-            nextUpdate = Date(now.time - 3_600_000) // expired
+            thisUpdate = now - 2.hours,
+            nextUpdate = now - 1.hours // expired
         )
-        val crl = CRL(issuer, "url", crlFile, Instant.now())
+        val crl = CRL(issuer, "url", crlFile, now)
         val retriever = buildRetriever(crl, updateCRLFails = true)
         val checker = CRLChecker(retriever, trustStore)
 
@@ -148,14 +150,14 @@ class CRLCheckerSpec : StringSpec({
     }
 
     "A CRL with a future thisUpdate is rejected" {
-        val now = Date()
+        val now = Clock.System.now()
         val crlFile = CRLTestFactory.generateCrl(
             issuer = issuer,
             signingKeyPair = caKeyPair,
-            thisUpdate = Date(now.time + 3_600_000), // not yet valid
-            nextUpdate = Date(now.time + 7_200_000)
+            thisUpdate = now + 1.hours, // not yet valid
+            nextUpdate = now + 2.hours
         )
-        val crl = CRL(issuer, "url", crlFile, Instant.now())
+        val crl = CRL(issuer, "url", crlFile, now)
         val checker = CRLChecker(buildRetriever(crl), trustStore)
 
         checker.getCRLRevocationInfo(issuer.toString(), BigInteger.valueOf(1)).shouldBeLeft()
@@ -165,16 +167,16 @@ class CRLCheckerSpec : StringSpec({
     }
 
     "A still-valid CRL is used when the refresh fails" {
-        val now = Date()
+        val now = Clock.System.now()
         val crlFile = CRLTestFactory.generateCrl(
             issuer = issuer,
             signingKeyPair = caKeyPair,
-            thisUpdate = Date(now.time - 60_000),
-            nextUpdate = Date(now.time + 3_600_000) // still valid
+            thisUpdate = now - 1.minutes,
+            nextUpdate = now + 1.hours // still valid
         )
-        // The cached entry is old enough to trigger a refresh (> crlMaximumAgeInSeconds),
+        // The cached entry is old enough to trigger a refresh,
         // but the CRL is still within its validity period.
-        val crl = CRL(issuer, "url", crlFile, Instant.now().minusSeconds(7_200))
+        val crl = CRL(issuer, "url", crlFile, now - 2.hours)
         val retriever = buildRetriever(crl, updateCRLFails = true)
         val checker = CRLChecker(retriever, trustStore)
 
@@ -184,15 +186,15 @@ class CRLCheckerSpec : StringSpec({
     val issuerCnOnly = "CN=Issuer"
     val serial = BigInteger.TEN
 
-    fun file(name: String = issuerCnOnly, expires: Instant = Instant.now().plusSeconds(3600)): X509CRL = mockk {
+    fun file(name: String = issuerCnOnly, expires: Instant = Clock.System.now() + 1.hours): X509CRL = mockk {
         every { issuerX500Principal } returns X500Principal(name)
-        every { thisUpdate } returns Date.from(Instant.now().minusSeconds(60))
-        every { nextUpdate } returns Date.from(expires)
+        every { thisUpdate } returns (Clock.System.now() - 1.minutes).toJavaDate()
+        every { nextUpdate } returns expires.toJavaDate()
         every { verify(any(), any<String>()) } just runs
         every { getRevokedCertificate(any<BigInteger>()) } returns null
     }
 
-    fun checker(retriever: CRLRetriever, vararg names: String, clock: Clock = Clock.systemUTC()): CRLChecker {
+    fun checker(retriever: CRLRetriever, vararg names: String, clock: Clock = Clock.System): CRLChecker {
         val certificates = names.map { name ->
             mockk<X509Certificate> {
                 every { subjectX500Principal } returns X500Principal(name)
@@ -226,7 +228,7 @@ class CRLCheckerSpec : StringSpec({
 
     "a failed refresh retains a valid cached file and timestamp" {
         val cached = file()
-        val updated = Instant.now().minusSeconds(7200)
+        val updated = Clock.System.now() - 2.hours
         val entry = CRL(X500Name(issuerCnOnly), "url", cached, updated)
         val retriever = mockk<CRLRetriever> {
             coEvery { updateAllCRLs() } returns listOf(entry)
@@ -241,7 +243,7 @@ class CRLCheckerSpec : StringSpec({
 
     "a downloaded CRL replaces no cache state until validation succeeds" {
         val cached = file()
-        val updated = Instant.now().minusSeconds(7200)
+        val updated = Clock.System.now() - 2.hours
         val entry = CRL(X500Name(issuerCnOnly), "url", cached, updated)
         val retriever = mockk<CRLRetriever> {
             coEvery { updateAllCRLs() } returns listOf(entry)
@@ -255,7 +257,7 @@ class CRLCheckerSpec : StringSpec({
     }
 
     "failed refresh cannot make an expired cached file usable" {
-        val expired = file(expires = Instant.now().minusSeconds(120))
+        val expired = file(expires = Clock.System.now() - 2.minutes)
         val entry = CRL(X500Name(issuerCnOnly), "url", expired)
         val retriever = mockk<CRLRetriever> {
             coEvery { updateAllCRLs() } returns listOf(entry)
@@ -270,7 +272,7 @@ class CRLCheckerSpec : StringSpec({
 
     "successful refresh clears a cached validation error" {
         val fresh = file()
-        val entry = CRL(X500Name(issuerCnOnly), "url", file(expires = Instant.now().minusSeconds(120)))
+        val entry = CRL(X500Name(issuerCnOnly), "url", file(expires = Clock.System.now() - 2.minutes))
         val retriever = mockk<CRLRetriever> {
             coEvery { updateAllCRLs() } returns listOf(entry)
             coEvery { updateCRL("url") } returns Either.Right(fresh)
@@ -283,20 +285,23 @@ class CRLCheckerSpec : StringSpec({
     }
 
     "CRL refresh starts at the exact age limit while the exact validity endpoints are accepted" {
-        val now = Instant.parse("2026-01-01T00:00:00Z")
+        val now = Instant.parse("2026-01-01T00:00:00.000999999Z")
+        val clock = object : Clock {
+            override fun now() = now
+        }
         val crl = file(expires = now)
-        every { crl.thisUpdate } returns Date.from(now)
+        every { crl.thisUpdate } returns now.toJavaDate()
 
-        for (ageInMs in listOf(3_599_999L, 3_600_000L)) {
-            val entry = CRL(X500Name(issuerCnOnly), "url", crl, now.minusMillis(ageInMs))
+        for ((age, refreshes) in listOf((1.hours - 1.milliseconds) to 0, 1.hours to 1)) {
+            val entry = CRL(X500Name(issuerCnOnly), "url", crl, now - age)
             val retriever = mockk<CRLRetriever> {
                 coEvery { updateAllCRLs() } returns listOf(entry)
                 coEvery { updateCRL("url") } returns Either.Left(VerificationError.Crl("unavailable"))
             }
-            val checker = checker(retriever, issuerCnOnly, clock = Clock.fixed(now, ZoneOffset.UTC))
+            val checker = checker(retriever, issuerCnOnly, clock = clock)
 
             checker.getCRLRevocationInfo(issuerCnOnly, serial).shouldBeRight(Unit)
-            coVerify(exactly = if (ageInMs == 3_600_000L) 1 else 0) { retriever.updateCRL("url") }
+            coVerify(exactly = refreshes) { retriever.updateCRL("url") }
         }
     }
 
@@ -320,7 +325,7 @@ class CRLCheckerSpec : StringSpec({
     }
 
     "concurrent lookups share initialization and recheck freshness under the issuer lock" {
-        val entry = CRL(X500Name(issuerCnOnly), "url", file(), Instant.now().minusSeconds(7200))
+        val entry = CRL(X500Name(issuerCnOnly), "url", file(), Clock.System.now() - 2.hours)
         val refreshed = file()
         val retriever = mockk<CRLRetriever> {
             coEvery { updateAllCRLs() } coAnswers {
@@ -386,7 +391,7 @@ class CRLCheckerSpec : StringSpec({
 
     "cancellation during refresh escapes without changing the cached entry" {
         val cached = file()
-        val updated = Instant.now().minusSeconds(7200)
+        val updated = Clock.System.now() - 2.hours
         val entry = CRL(X500Name(issuerCnOnly), "url", cached, updated)
         val retriever = mockk<CRLRetriever> {
             coEvery { updateAllCRLs() } returns listOf(entry)

@@ -23,14 +23,11 @@ import no.nav.helsemelding.payloadsigning.verify.helseid.util.msgHeadNamespaceCo
 import no.nav.helsemelding.payloadsigning.verify.ocspstatus.CertificateInfo
 import no.nav.helsemelding.payloadsigning.verify.ocspstatus.OcspStatusService
 import java.security.cert.X509Certificate
-import java.time.Instant
-import java.time.LocalDateTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeParseException
 import java.util.Base64
 import java.util.TimeZone
 import java.util.concurrent.CancellationException
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 class NinResolverSpec : StringSpec({
     val validAudience = "nav:sign-message"
@@ -56,21 +53,21 @@ class NinResolverSpec : StringSpec({
         val validToken = buildToken(myId, listOf(validAudience), listOf(validScope))
         val resolver = NinResolver(validator, mockk())
 
-        resolver.resolve(Base64.getEncoder().encodeToString(validToken.toByteArray()), Instant.now()) shouldBe Either.Right(myId)
+        resolver.resolve(Base64.getEncoder().encodeToString(validToken.toByteArray()), Clock.System.now()) shouldBe Either.Right(myId)
     }
 
     "validate with failing helseID token" {
         val token = buildToken("whateverId", listOf("whatever_audience"), listOf(validScope))
         val resolver = NinResolver(validator, mockk())
 
-        resolver.resolve(Base64.getEncoder().encodeToString(token.toByteArray()), Instant.now())
+        resolver.resolve(Base64.getEncoder().encodeToString(token.toByteArray()), Clock.System.now())
             .shouldBeLeft(VerificationError.HelseId("Token does not contain required audience"))
     }
 
     "the first matching descendant GenDate is interpreted in Oslo when it has no zone" {
         val defaultTimeZone = TimeZone.getDefault()
         val zonelessDate = "2024-06-15T10:00:00"
-        val expectedInstant = LocalDateTime.parse(zonelessDate).atZone(ZoneId.of("Europe/Oslo")).toInstant()
+        val expectedInstant = Instant.parse("2024-06-15T08:00:00Z")
 
         try {
             TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
@@ -88,17 +85,18 @@ class NinResolverSpec : StringSpec({
         }
     }
 
-    "zoned GenDate retains its offset" {
-        val date = "2024-06-15T10:00:00Z"
-        val tokens = mockk<HelseIdTokenValidator>()
-        val ocsp = mockk<OcspStatusService>()
-        val certificate = mockk<X509Certificate>()
-        every { tokens.getHelseIdTokenFromDocument(any()) } returns Either.Right("token")
-        every { tokens.getValidatedNin("token", Instant.parse(date)) } returns Either.Right("pid")
+    listOf("2024-06-15T10:00:00Z", "2024-06-15T06:00:00-04:00").forEach { date ->
+        "zoned GenDate $date retains its offset" {
+            val tokens = mockk<HelseIdTokenValidator>()
+            val ocsp = mockk<OcspStatusService>()
+            val certificate = mockk<X509Certificate>()
+            every { tokens.getHelseIdTokenFromDocument(any()) } returns Either.Right("token")
+            every { tokens.getValidatedNin("token", Instant.parse("2024-06-15T10:00:00Z")) } returns Either.Right("pid")
 
-        NinResolver(tokens, ocsp).resolve(document(date), certificate) shouldBe Either.Right("pid")
+            NinResolver(tokens, ocsp).resolve(document(date), certificate) shouldBe Either.Right("pid")
 
-        coVerify(exactly = 0) { ocsp.getOCSPStatus(any()) }
+            coVerify(exactly = 0) { ocsp.getOCSPStatus(any()) }
+        }
     }
 
     "validate with document missing helseID" {
@@ -137,7 +135,7 @@ class NinResolverSpec : StringSpec({
         val ocsp = mockk<OcspStatusService>()
         every { tokens.getHelseIdTokenFromDocument(any()) } returns Either.Right(token)
 
-        NinResolver(tokens, ocsp).resolve(document(Instant.now().toString()), mockk())
+        NinResolver(tokens, ocsp).resolve(document(Clock.System.now().toString()), mockk())
             .shouldBeLeft(VerificationError.HelseId("Token does not contain required audience"))
 
         coVerify(exactly = 0) { ocsp.getOCSPStatus(any()) }
@@ -155,20 +153,17 @@ class NinResolverSpec : StringSpec({
         coVerify(exactly = 0) { ocsp.getOCSPStatus(any()) }
     }
 
-    listOf("", "not-a-date", "2024-06-15T10:00:00+99:00").forEach { date ->
+    listOf("", "not-a-date", "2024-06-15T10:00:00+99:00", "2024-06-15T06:00:00-04:00[America/New_York]").forEach { date ->
         "invalid GenDate '$date' returns the local parse failure without OCSP fallback" {
             val tokens = mockk<HelseIdTokenValidator>()
             val ocsp = mockk<OcspStatusService>()
             every { tokens.getHelseIdTokenFromDocument(any()) } returns Either.Right("token")
-            val expected = shouldThrow<DateTimeParseException> {
-                LocalDateTime.parse(date, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-            }
 
             val failure = NinResolver(tokens, ocsp).resolve(document(date), mockk()).shouldBeLeft()
                 .shouldBeInstanceOf<VerificationError.HelseId>()
 
-            failure.description shouldBe expected.message
-            failure.cause.shouldBeInstanceOf<DateTimeParseException>()
+            val cause = failure.cause.shouldBeInstanceOf<IllegalArgumentException>()
+            failure.description shouldBe cause.message
             verify(exactly = 0) { tokens.getValidatedNin(any(), any()) }
             coVerify(exactly = 0) { ocsp.getOCSPStatus(any()) }
         }
@@ -183,7 +178,7 @@ class NinResolverSpec : StringSpec({
         every { info.nin } returns null
         coEvery { ocsp.getOCSPStatus(any()) } returns Either.Right(info)
 
-        NinResolver(tokens, ocsp).resolve(document(Instant.now().toString()), mockk()) shouldBe Either.Right(null)
+        NinResolver(tokens, ocsp).resolve(document(Clock.System.now().toString()), mockk()) shouldBe Either.Right(null)
     }
 
     "OCSP failure propagates when there is no token" {

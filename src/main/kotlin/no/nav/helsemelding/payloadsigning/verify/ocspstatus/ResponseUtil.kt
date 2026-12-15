@@ -3,14 +3,16 @@ package no.nav.helsemelding.payloadsigning.verify.ocspstatus
 import arrow.core.Either
 import arrow.core.raise.either
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
+import no.nav.helsemelding.payloadsigning.verify.util.toKotlinInstant
 import org.bouncycastle.cert.ocsp.RevokedStatus
 import org.bouncycastle.cert.ocsp.SingleResp
 import org.bouncycastle.cert.ocsp.UnknownStatus
 import java.security.cert.X509Certificate
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import kotlin.time.Instant
 import org.bouncycastle.cert.ocsp.CertificateStatus as OcspCertificateStatus
 
 private val log = KotlinLogging.logger {}
@@ -28,8 +30,8 @@ internal fun createCertificateInfoFromOCSPResponse(
     val revocation = summarizeRevocation(certStatus).bind()
     val serialNumber = certificateMetadata { certificate.serialNumber.toString() }.bind()
     val seid = metadataReader.seidVersion(certificate).bind()
-    val validFrom = certificateMetadata { formatDate(certificate.notBefore) }.bind()
-    val validTo = certificateMetadata { formatDate(certificate.notAfter) }.bind()
+    val validFrom = certificateMetadata { formatDate(certificate.notBefore.toKotlinInstant()) }.bind()
+    val validTo = certificateMetadata { formatDate(certificate.notAfter.toKotlinInstant()) }.bind()
     val issuer = certificateMetadata { certificate.issuerX500Principal.name }.bind()
     val organizationNumber = metadataReader.organizationNumber(certificate, type).bind()
     CertificateInfo(
@@ -69,6 +71,8 @@ private fun revocationDescription(status: RevokedStatus): Either<VerificationErr
     }
 }
 
-internal fun formatDate(date: Date): String {
-    return SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.forLanguageTag("nb")).format(date)
+private fun formatDate(time: Instant): String {
+    val wholeSeconds = Instant.fromEpochSeconds(time.epochSeconds)
+    val localTime = wholeSeconds.toLocalDateTime(TimeZone.currentSystemDefault())
+    return LocalDateTime.Formats.ISO.format(localTime)
 }

@@ -9,6 +9,8 @@ import kotlinx.coroutines.sync.withLock
 import no.nav.helsemelding.payloadsigning.config
 import no.nav.helsemelding.payloadsigning.keystore.KeyStoreManager
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
+import no.nav.helsemelding.payloadsigning.verify.util.atMillisecondPrecision
+import no.nav.helsemelding.payloadsigning.verify.util.toKotlinInstant
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.slf4j.LoggerFactory
@@ -18,9 +20,9 @@ import java.security.cert.CRLReason
 import java.security.cert.X509CRL
 import java.security.cert.X509CRLEntry
 import java.security.cert.X509Certificate
-import java.time.Clock
-import java.time.Instant
-import java.util.Date
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Instant
 
 class CRLChecker internal constructor(
     private val crlRetriever: CRLRetriever,
@@ -32,7 +34,7 @@ class CRLChecker internal constructor(
         crlRetriever: CRLRetriever,
         trustStore: KeyStoreManager = KeyStoreManager(config().trustStore),
         provider: Provider = BouncyCastleProvider()
-    ) : this(crlRetriever, trustStore, provider, Clock.systemUTC())
+    ) : this(crlRetriever, trustStore, provider, Clock.System)
 
     private class CachedIssuer(val name: X500Name, val url: String, var snapshot: Snapshot) {
         val refreshLock = Mutex()
@@ -40,7 +42,7 @@ class CRLChecker internal constructor(
     private data class Snapshot(val file: X509CRL?, val updated: Instant, val validationError: VerificationError.Crl? = null)
 
     private val log = LoggerFactory.getLogger(CRLChecker::class.java)
-    private val crlMaximumAgeInSeconds: Long = 3600L
+    private val crlMaximumAge = 1.hours
     private val trustedCertificates: Set<X509Certificate> =
         trustStore.getTrustedRootCerts() + trustStore.getIntermediateCerts()
 
@@ -132,15 +134,17 @@ class CRLChecker internal constructor(
         file
     }
 
-    private fun needsUpdate(snapshot: Snapshot): Boolean =
-        snapshot.file == null ||
-            snapshot.file.nextUpdate?.before(Date.from(clock.instant())) == true ||
-            !snapshot.updated.isAfter(clock.instant().minusSeconds(crlMaximumAgeInSeconds))
+    private fun needsUpdate(snapshot: Snapshot): Boolean {
+        val file = snapshot.file ?: return true
+        val now = clock.now()
+        return file.nextUpdate?.toKotlinInstant()?.let { it < now.atMillisecondPrecision() } == true ||
+            now - snapshot.updated >= crlMaximumAge
+    }
 
     private suspend fun refresh(crl: CachedIssuer): Either<VerificationError, Snapshot> = either {
         val downloadedCrl = crlRetriever.updateCRL(crl.url).bind()
         validateCRL(crl.name, downloadedCrl).bind()
-        Snapshot(downloadedCrl, clock.instant())
+        Snapshot(downloadedCrl, clock.now())
     }.onLeft {
         log.warn("Failed to update CRL for ${crl.name}!")
     }
@@ -152,7 +156,7 @@ class CRLChecker internal constructor(
             VerificationError.Crl("Could not find CA certificate for issuer $issuer in truststore. Cannot verify CRL signature")
         }
         validateCrlSignature(issuer, crlFile, issuerCertificate, provider).bind()
-        validateValidityWindow(issuer, crlFile, clock.instant()).bind()
+        validateValidityWindow(issuer, crlFile, clock.now()).bind()
     }
 }
 
@@ -160,7 +164,7 @@ data class CRL(
     val x500Name: X500Name,
     val url: String,
     var file: X509CRL?,
-    var updated: Instant = Instant.now(),
+    var updated: Instant = Clock.System.now(),
     var validationError: VerificationError.Crl? = null
 )
 
@@ -186,11 +190,11 @@ private fun validateCrlSignature(
 }
 
 private fun validateValidityWindow(issuer: X500Name, file: X509CRL, time: Instant): Either<VerificationError.Crl, Unit> = either {
-    val now = Date.from(time)
-    ensure(file.nextUpdate?.before(now) != true) {
+    val now = time.atMillisecondPrecision()
+    ensure(file.nextUpdate?.toKotlinInstant()?.let { it < now } != true) {
         VerificationError.Crl("CRL for $issuer has expired (nextUpdate <${file.nextUpdate}>)")
     }
-    ensure(!file.thisUpdate.after(now)) {
+    ensure(file.thisUpdate.toKotlinInstant() <= now) {
         VerificationError.Crl("CRL for $issuer is not yet valid (thisUpdate <${file.thisUpdate}>)")
     }
 }

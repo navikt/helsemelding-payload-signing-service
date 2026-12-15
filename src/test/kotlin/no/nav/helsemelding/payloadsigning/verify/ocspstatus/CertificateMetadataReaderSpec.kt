@@ -13,6 +13,7 @@ import io.mockk.mockk
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import no.nav.helsemelding.payloadsigning.verify.testutils.NAV_TEST_BUSINESS_POLICY_OID
 import no.nav.helsemelding.payloadsigning.verify.testutils.testMetadataReader
+import no.nav.helsemelding.payloadsigning.verify.util.toJavaDate
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.DERSequence
 import org.bouncycastle.asn1.x500.X500Name
@@ -28,8 +29,9 @@ import java.math.BigInteger
 import java.security.KeyPairGenerator
 import java.security.Security
 import java.security.cert.X509Certificate
-import java.util.Date
 import javax.security.auth.x500.X500Principal
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 
 /**
  * These tests target the certificate-policy-based classification used to decide whether
@@ -182,12 +184,12 @@ class CertificateMetadataReaderSpec : StringSpec({
         private fun buildSelfSignedCertificate(subjectDn: String, customize: (JcaX509v3CertificateBuilder) -> Unit): X509Certificate {
             val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
             val subject = X500Name(subjectDn)
-            val now = Date()
+            val now = Clock.System.now()
             val builder = JcaX509v3CertificateBuilder(
                 subject,
-                BigInteger.valueOf(System.currentTimeMillis()),
-                now,
-                Date(now.time + 3_600_000),
+                BigInteger.valueOf(now.toEpochMilliseconds()),
+                now.toJavaDate(),
+                (now + 1.hours).toJavaDate(),
                 subject,
                 keyPair.public
             )

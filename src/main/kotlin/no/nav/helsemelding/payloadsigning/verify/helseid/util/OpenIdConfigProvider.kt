@@ -9,14 +9,13 @@ import no.nav.helsemelding.payloadsigning.config
 import no.nav.helsemelding.payloadsigning.config.HelseId
 import java.net.URI
 import java.net.URL
-import java.time.Clock
-import java.time.Instant
-import kotlin.time.toJavaDuration
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 private val log = KotlinLogging.logger {}
 
 object OpenIdConfigProvider {
-    private val discovery = OpenIdDiscovery(config().helseId, Clock.systemUTC()) { OIDCProviderMetadata.resolve(it) }
+    private val discovery = OpenIdDiscovery(config().helseId, Clock.System) { OIDCProviderMetadata.resolve(it) }
 
     val issuer: String get() = discovery.issuer
     val jwksUrl: URL get() = discovery.jwksUrl
@@ -48,13 +47,13 @@ internal class OpenIdDiscovery(
             }
 
     private fun getConfig(): OIDCProviderMetadata {
-        val now = clock.instant()
+        val now = clock.now()
         cached?.let { entry ->
-            if (now.isBefore(entry.fetchedAt.plus(settings.openIdConfigCacheTime.toJavaDuration()))) return entry.metadata
+            if (now < entry.fetchedAt + settings.openIdConfigCacheTime) return entry.metadata
         }
 
         val metadata = loadMetadata(Issuer(settings.nhnUrl.value))
-        cached = CacheEntry(metadata, clock.instant())
+        cached = CacheEntry(metadata, clock.now())
         return metadata
     }
 }

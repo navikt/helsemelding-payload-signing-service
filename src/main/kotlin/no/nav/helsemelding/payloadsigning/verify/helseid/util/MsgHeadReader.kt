@@ -4,13 +4,12 @@ import arrow.core.Either
 import arrow.core.raise.either
 import arrow.core.raise.ensureNotNull
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.toInstant
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
+import no.nav.helsemelding.payloadsigning.verify.util.OSLO_TIME_ZONE
 import org.w3c.dom.Document
-import java.time.Instant
-import java.time.LocalDateTime
-import java.time.ZoneId
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
+import kotlin.time.Instant
 
 private val log = KotlinLogging.logger {}
 
@@ -43,16 +42,8 @@ internal object MsgHeadReader {
     private fun parseGenerationTime(date: String?): Either<VerificationError, Instant> = either {
         ensureNotNull(date) { VerificationError.HelseId("GenDate element missing or empty in document") }
         log.debug { "Timestamp string to be parsed: <$date>" }
-        Either.catch { ZonedDateTime.parse(date).toInstant() }.fold(
-            ifLeft = { parseLocalGenerationTime(date) },
-            ifRight = { Either.Right(it) }
-        ).bind()
-    }
-
-    private fun parseLocalGenerationTime(date: String): Either<VerificationError.HelseId, Instant> =
         Either.catch {
-            LocalDateTime.parse(date, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-                .atZone(ZoneId.of("Europe/Oslo"))
-                .toInstant()
-        }.mapLeft { VerificationError.HelseId(it.message ?: "Invalid GenDate", it) }
+            Instant.parseOrNull(date) ?: LocalDateTime.parse(date).toInstant(OSLO_TIME_ZONE)
+        }.mapLeft { VerificationError.HelseId(it.message ?: "Invalid GenDate", it) }.bind()
+    }
 }

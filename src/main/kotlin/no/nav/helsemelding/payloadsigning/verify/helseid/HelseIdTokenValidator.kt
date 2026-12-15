@@ -25,20 +25,22 @@ import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.JWTParser
 import com.nimbusds.jwt.SignedJWT
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.datetime.format
+import kotlinx.datetime.format.DateTimeComponents
+import kotlinx.datetime.offsetAt
 import no.nav.helsemelding.payloadsigning.config
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import no.nav.helsemelding.payloadsigning.verify.helseid.util.MsgHeadReader
 import no.nav.helsemelding.payloadsigning.verify.helseid.util.OpenIdConfigProvider
+import no.nav.helsemelding.payloadsigning.verify.util.OSLO_TIME_ZONE
+import no.nav.helsemelding.payloadsigning.verify.util.atMillisecondPrecision
+import no.nav.helsemelding.payloadsigning.verify.util.toKotlinInstant
 import org.w3c.dom.Document
 import java.net.URL
 import java.text.ParseException
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Base64
-import java.util.Date
-import java.util.Locale
 import kotlin.time.Duration
+import kotlin.time.Instant
 
 private val log = KotlinLogging.logger {}
 
@@ -49,8 +51,6 @@ class HelseIdTokenValidator(
     private val jwksUrl: URL = OpenIdConfigProvider.jwksUrl,
     private val helseIdJwkSource: JWKSource<SecurityContext> = JWKSourceBuilder.create<SecurityContext>(jwksUrl).build()
 ) {
-    private val clockSkewMillis = allowedClockSkewInMs.inWholeMilliseconds
-
     fun checkJwksConnection() {
         log.info { "Checking HelseID JWKS connection to $jwksUrl" }
         check(
@@ -66,9 +66,8 @@ class HelseIdTokenValidator(
     fun getValidatedNin(base64Token: String, messageGenerationDate: Instant): Either<VerificationError, String?> = either {
         val jwt = parseSignedJwt(base64Token).bind()
         validateHeader(jwt).bind()
-        val generationDate = helseIdAttempt { Date.from(messageGenerationDate) }.bind()
         val claims = helseIdAttempt("Failed to parse claims") { jwt.jwtClaimsSet }.bind()
-        validateClaims(claims, generationDate).bind()
+        validateClaims(claims, messageGenerationDate.atMillisecondPrecision()).bind()
         jwt.verify(helseIdJwkSource).bind()
         extractNin(claims).bind()
     }
@@ -102,40 +101,43 @@ class HelseIdTokenValidator(
         }
     }
 
-    private fun validateClaims(claims: JWTClaimsSet, messageGenerationDate: Date): Either<VerificationError, Unit> = either {
+    private fun validateClaims(claims: JWTClaimsSet, messageGenerationDate: Instant): Either<VerificationError, Unit> = either {
         validateTimestamps(claims, messageGenerationDate).bind()
         ensure(claims.issuer == issuer) { VerificationError.HelseId("Invalid issuer ${claims.issuer}") }
         validateEssentialClaims(claims).bind()
     }
 
-    private fun validateTimestamps(claims: JWTClaimsSet, messageGenerationDate: Date): Either<VerificationError, Unit> = either {
-        val issueTime = claims.issueTime
+    private fun validateTimestamps(claims: JWTClaimsSet, messageGenerationDate: Instant): Either<VerificationError, Unit> = either {
+        val issueTime = claims.issueTime?.toKotlinInstant()
+        val expirationTime = claims.expirationTime?.toKotlinInstant()
+        val notBeforeTime = claims.notBeforeTime?.toKotlinInstant()
+        val authTime = (claims.getClaim("auth_time") as? Number)?.let { Instant.fromEpochSeconds(it.toLong()) }
         log.debug {
-            "Message generation date: $messageGenerationDate, iat: $issueTime, exp: ${claims.expirationTime}, nbf: ${claims.notBeforeTime}, at: ${authTime(claims)}, allowed clock skew: $allowedClockSkewInMs, allowed message generation gap: $allowedMessageGenerationGapInMs"
+            "Message generation date: $messageGenerationDate, iat: $issueTime, exp: $expirationTime, nbf: $notBeforeTime, at: $authTime, allowed clock skew: $allowedClockSkewInMs, allowed message generation gap: $allowedMessageGenerationGapInMs"
         }
         issueTime?.let { validateIssueWindow(it, messageGenerationDate).bind() }
-        claims.expirationTime?.let { exp ->
-            ensure(messageGenerationDate.time <= exp.time + clockSkewMillis) {
+        expirationTime?.let { exp ->
+            ensure(messageGenerationDate <= exp + allowedClockSkewInMs) {
                 VerificationError.HelseId("${timePrefix(messageGenerationDate)} is after expiry time ${timePrefix(exp)}")
             }
         }
-        claims.notBeforeTime?.let { nbf ->
-            ensure(messageGenerationDate.time >= nbf.time - clockSkewMillis) {
+        notBeforeTime?.let { nbf ->
+            ensure(messageGenerationDate >= nbf - allowedClockSkewInMs) {
                 VerificationError.HelseId("${timePrefix(messageGenerationDate)} is before not-before time ${timePrefix(nbf)}")
             }
         }
-        authTime(claims)?.let { at ->
-            ensure(messageGenerationDate.time >= at.time - clockSkewMillis) {
+        authTime?.let { at ->
+            ensure(messageGenerationDate >= at - allowedClockSkewInMs) {
                 VerificationError.HelseId("${timePrefix(messageGenerationDate)} is before auth-time ${timePrefix(at)}")
             }
         }
     }
 
-    private fun validateIssueWindow(issueTime: Date, messageGenerationDate: Date): Either<VerificationError, Unit> = either {
-        ensure(messageGenerationDate.time >= issueTime.time - clockSkewMillis) {
+    private fun validateIssueWindow(issueTime: Instant, messageGenerationDate: Instant): Either<VerificationError, Unit> = either {
+        ensure(messageGenerationDate >= issueTime - allowedClockSkewInMs) {
             VerificationError.HelseId("${timePrefix(messageGenerationDate)} is before issued time ${timePrefix(issueTime)}")
         }
-        ensure(messageGenerationDate.time <= issueTime.time + clockSkewMillis + allowedMessageGenerationGapInMs.inWholeMilliseconds) {
+        ensure(messageGenerationDate <= issueTime + allowedClockSkewInMs + allowedMessageGenerationGapInMs) {
             VerificationError.HelseId(
                 "Message generation time ${timePrefix(messageGenerationDate)}" +
                     " should be within ${allowedMessageGenerationGapInMs.inWholeSeconds} seconds after" +
@@ -169,9 +171,6 @@ class HelseIdTokenValidator(
     private fun extractNin(claims: JWTClaimsSet): Either<VerificationError, String?> =
         getString(claims, PID_CLAIM)
 
-    private fun authTime(claims: JWTClaimsSet): Date? =
-        (claims.getClaim("auth_time") as? Number)?.let { Date(it.toLong()) }
-
     private fun getString(claims: JWTClaimsSet, name: String): Either<VerificationError, String?> =
         helseIdAttempt("failed to read claim '$name'") { claims.getStringClaim(name) }
 
@@ -183,13 +182,10 @@ class HelseIdTokenValidator(
             )
         }
 
-    private fun timePrefix(date: Date): String = DATE_FMT.format(date.toInstant())
+    private fun timePrefix(time: Instant): String =
+        time.format(DateTimeComponents.Formats.ISO_DATE_TIME_OFFSET, OSLO_TIME_ZONE.offsetAt(time))
 
     companion object {
-        private val DATE_FMT: DateTimeFormatter =
-            DateTimeFormatter
-                .ofPattern("EEE MMM dd HH:mm:ss zzz yyyy", Locale.US)
-                .withZone(ZoneId.of("Europe/Oslo"))
         private val SUPPORTED_ALGORITHMS = listOf(
             JWSAlgorithm.RS256,
             JWSAlgorithm.RS384,

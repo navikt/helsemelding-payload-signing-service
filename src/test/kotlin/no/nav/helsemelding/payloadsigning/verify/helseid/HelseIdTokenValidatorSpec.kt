@@ -30,7 +30,6 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
-import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.mockk
 import no.nav.helsemelding.payloadsigning.config
@@ -38,19 +37,17 @@ import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import no.nav.helsemelding.payloadsigning.verify.helseid.testutils.HelseIDCreator
 import no.nav.helsemelding.payloadsigning.verify.helseid.testutils.ResourceUtil
 import no.nav.helsemelding.payloadsigning.verify.helseid.testutils.XMLUtil
+import no.nav.helsemelding.payloadsigning.verify.util.toKotlinInstant
 import java.net.URI
-import java.time.Instant
-import java.time.OffsetDateTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Base64
 import java.util.Date
-import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.CancellationException
-import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
-import kotlin.time.toJavaDuration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 internal class HelseIdTokenValidatorSpec : StringSpec({
     lateinit var validator: HelseIdTokenValidator
@@ -64,32 +61,20 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
         algorithm: JWSAlgorithm = JWSAlgorithm.RS256,
         type: JOSEObjectType = JOSEObjectType.JWT,
         jwk: JWK? = null,
-        messageGenerationLagSec: Long = 0L
+        messageGenerationLag: Duration = Duration.ZERO
     ): Either<VerificationError, String?> {
-        val b64 = Base64.getEncoder().encodeToString(
-            if (jwk == null) {
-                helseIDCreator.getToken(
-                    alias = "docsigner",
-                    pid = "01010000110",
-                    scopes = scopes,
-                    audiences = audiences,
-                    algorithm = algorithm,
-                    type = type
-                ).toByteArray()
-            } else {
-                helseIDCreator.getToken(
-                    jwk = jwk,
-                    pid = "01010000110",
-                    scopes = scopes,
-                    audiences = audiences,
-                    algorithm = algorithm,
-                    type = type
-                ).toByteArray()
-            }
+        val token = helseIDCreator.getToken(
+            alias = if (jwk == null) "docsigner" else null,
+            jwk = jwk,
+            pid = "01010000110",
+            scopes = scopes,
+            audiences = audiences,
+            algorithm = algorithm,
+            type = type
         )
-        TimeUnit.MILLISECONDS.sleep(20)
-        val timeStamp = Instant.now().plusSeconds(messageGenerationLagSec)
-        val result = validator.getValidatedNin(b64, timeStamp)
+        val issuedAt = SignedJWT.parse(token).jwtClaimsSet.issueTime.toKotlinInstant()
+        val b64 = Base64.getEncoder().encodeToString(token.toByteArray())
+        val result = validator.getValidatedNin(b64, issuedAt + messageGenerationLag)
         if (errMsg != null) {
             result.shouldBeLeft().shouldBeInstanceOf<VerificationError.HelseId>().description shouldBe errMsg
         }
@@ -235,7 +220,7 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
     "validate helseID with long message generation lag" {
         val failure = validateHomeMadeHelseId(
             validator,
-            messageGenerationLagSec = 20
+            messageGenerationLag = 20.seconds
         ).shouldBeLeft().shouldBeInstanceOf<VerificationError.HelseId>()
         failure.description shouldContain "Message generation time"
         failure.description shouldContain "should be within 10 seconds after"
@@ -244,55 +229,65 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
 
     "issue-time window includes both endpoints and its lower-bound failure takes priority over nbf" {
         val token = helseIDCreator.getToken(alias = "docsigner", pid = "01010000110")
-        val issueTime = SignedJWT.parse(token).jwtClaimsSet.issueTime.toInstant()
+        val issueTime = SignedJWT.parse(token).jwtClaimsSet.issueTime.toKotlinInstant()
         val settings = config().helseId
-        val lower = issueTime.minus(settings.allowedClockSkewInMs.toJavaDuration())
-        val upper = issueTime.plus(settings.allowedClockSkewInMs.toJavaDuration())
-            .plus(settings.allowedMessageGenerationGapInMs.toJavaDuration())
+        val lower = issueTime - settings.allowedClockSkewInMs
+        val upper = issueTime + settings.allowedClockSkewInMs + settings.allowedMessageGenerationGapInMs
 
         validator.getValidatedNin(token, lower).shouldBeRight("01010000110")
         validator.getValidatedNin(token, upper).shouldBeRight("01010000110")
-        validator.getValidatedNin(token, lower.minusMillis(1)).shouldBeLeft()
+        validator.getValidatedNin(token, lower - 1.milliseconds).shouldBeLeft()
             .shouldBeInstanceOf<VerificationError.HelseId>().description shouldContain "is before issued time"
-        validator.getValidatedNin(token, upper.plusMillis(1)).shouldBeLeft()
+        validator.getValidatedNin(token, upper + 1.milliseconds).shouldBeLeft()
             .shouldBeInstanceOf<VerificationError.HelseId>().description shouldContain "token issued time"
     }
 
-    "validate helseID error timestamps are always formatted in Europe-Oslo timezone" {
-        val defaultTimeZone = TimeZone.getDefault()
-        val osloAbbreviation = DateTimeFormatter
-            .ofPattern("zzz", Locale.US)
-            .withZone(ZoneId.of("Europe/Oslo"))
-            .format(Instant.now())
-        val newYorkAbbreviation = DateTimeFormatter
-            .ofPattern("zzz", Locale.US)
-            .withZone(ZoneId.of("America/New_York"))
-            .format(Instant.now())
-        try {
-            // Set the JVM default timezone to something other than Europe/Oslo to verify
-            // that timestamps in error messages are not affected by the system default timezone.
-            TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
-            val failure = validateHomeMadeHelseId(
-                validator,
-                messageGenerationLagSec = 20
-            ).shouldBeLeft().shouldBeInstanceOf<VerificationError.HelseId>()
-            failure.description shouldContain osloAbbreviation
-            failure.description shouldNotContain newYorkAbbreviation
-        } finally {
-            TimeZone.setDefault(defaultTimeZone)
+    val issuedAt = Instant.parse("2026-01-15T12:00:00Z")
+
+    "auth_time is in epoch seconds and permits exactly the configured clock skew" {
+        val authenticatedAt = issuedAt + 1.seconds
+        val token = helseIDCreator.getToken(alias = "docsigner", pid = "pid", issuedAt = issuedAt, authenticatedAt = authenticatedAt)
+        val boundary = authenticatedAt - config().helseId.allowedClockSkewInMs
+
+        validator.getValidatedNin(token, boundary).shouldBeRight("pid")
+        validator.getValidatedNin(token, boundary - 1.milliseconds).shouldBeLeft()
+            .shouldBeInstanceOf<VerificationError.HelseId>().description shouldContain "is before auth-time"
+    }
+
+    "a token without auth_time is still valid" {
+        val token = helseIDCreator.getToken(alias = "docsigner", pid = "pid", issuedAt = issuedAt, authenticatedAt = null)
+
+        validator.getValidatedNin(token, issuedAt).shouldBeRight("pid")
+    }
+
+    listOf(
+        Instant.parse("2026-01-15T12:00:00Z") to "2026-01-15T13:00:00+01:00",
+        Instant.parse("2026-07-15T12:00:00Z") to "2026-07-15T14:00:00+02:00"
+    ).forEach { (issueTime, expectedOsloTime) ->
+        "HelseID errors show $expectedOsloTime regardless of the JVM default time zone" {
+            val token = helseIDCreator.getToken(alias = "docsigner", pid = "pid", issuedAt = issueTime)
+            val defaultTimeZone = TimeZone.getDefault()
+            try {
+                TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
+                val failure = validator.getValidatedNin(token, issueTime + 20.seconds)
+                    .shouldBeLeft().shouldBeInstanceOf<VerificationError.HelseId>()
+                failure.description shouldContain "token issued time $expectedOsloTime"
+            } finally {
+                TimeZone.setDefault(defaultTimeZone)
+            }
         }
     }
+
     "validateHelseID2" {
         val token = helseIDCreator.getToken(alias = "docsigner", pid = "01010000110")
-        TimeUnit.MILLISECONDS.sleep(20)
-        val timestamp = Instant.now()
+        val timestamp = SignedJWT.parse(token).jwtClaimsSet.issueTime.toKotlinInstant()
         validator.getValidatedNin(token, timestamp) shouldBe Either.Right("01010000110")
     }
 
     "returns the expected PID for a token signed by docsigner" {
         val expectedPid = "01010000110"
         val token = helseIDCreator.getToken(alias = "docsigner", pid = expectedPid)
-        val messageTime = SignedJWT.parse(token).jwtClaimsSet.issueTime.toInstant()
+        val messageTime = SignedJWT.parse(token).jwtClaimsSet.issueTime.toKotlinInstant()
 
         validator.getValidatedNin(token, messageTime).shouldBeRight(expectedPid)
         val wrappedToken = Base64.getEncoder().encodeToString(token.toByteArray())
@@ -311,7 +306,7 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
         )
 
         jwt.verify(source) shouldBe Either.Right(false)
-        validator.getValidatedNin(token, jwt.jwtClaimsSet.issueTime.toInstant()) shouldBe Either.Right("01010000110")
+        validator.getValidatedNin(token, jwt.jwtClaimsSet.issueTime.toKotlinInstant()) shouldBe Either.Right("01010000110")
     }
 
     "missing JWK remains a false verification result rather than a rejection" {
@@ -325,7 +320,7 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
         )
 
         jwt.verify(source) shouldBe Either.Right(false)
-        validator.getValidatedNin(token, jwt.jwtClaimsSet.issueTime.toInstant()) shouldBe Either.Right("01010000110")
+        validator.getValidatedNin(token, jwt.jwtClaimsSet.issueTime.toKotlinInstant()) shouldBe Either.Right("01010000110")
     }
 
     "signature key selection keeps the header filters and verifies only the first returned key" {
@@ -366,7 +361,7 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
             helseIdJwkSource = JWKSource { _, _ -> throw failure }
         )
 
-        validator.getValidatedNin(token, SignedJWT.parse(token).jwtClaimsSet.issueTime.toInstant())
+        validator.getValidatedNin(token, SignedJWT.parse(token).jwtClaimsSet.issueTime.toKotlinInstant())
             .shouldBeLeft(VerificationError.HelseId("JWKS unavailable", failure))
     }
 
@@ -380,7 +375,7 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
         )
 
         shouldThrow<CancellationException> {
-            validator.getValidatedNin(token, SignedJWT.parse(token).jwtClaimsSet.issueTime.toInstant())
+            validator.getValidatedNin(token, SignedJWT.parse(token).jwtClaimsSet.issueTime.toKotlinInstant())
         } shouldBe cancellation
     }
 
@@ -396,7 +391,7 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
             }
         )
 
-        validator.getValidatedNin(token, SignedJWT.parse(token).jwtClaimsSet.issueTime.toInstant())
+        validator.getValidatedNin(token, SignedJWT.parse(token).jwtClaimsSet.issueTime.toKotlinInstant())
             .shouldBeLeft(VerificationError.HelseId("Token does not contain required audience"))
         sourceInvoked shouldBe false
     }
@@ -404,7 +399,7 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
     "invalid base64 retains decoder description and cause" {
         val expected = shouldThrow<IllegalArgumentException> { Base64.getDecoder().decode("%") }
 
-        val failure = validator.getValidatedNin("%", Instant.now()).shouldBeLeft()
+        val failure = validator.getValidatedNin("%", issuedAt).shouldBeLeft()
             .shouldBeInstanceOf<VerificationError.HelseId>()
 
         failure.description shouldBe expected.message
@@ -412,7 +407,7 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
     }
 
     "malformed token returns the existing parse description" {
-        val failure = validator.getValidatedNin("not.a.jwt", Instant.now()).shouldBeLeft()
+        val failure = validator.getValidatedNin("not.a.jwt", issuedAt).shouldBeLeft()
             .shouldBeInstanceOf<VerificationError.HelseId>()
 
         failure.description shouldBe "Failed to parse token"
@@ -422,14 +417,14 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
     "unsigned token returns a typed rejection" {
         val token = PlainJWT(JWTClaimsSet.Builder().build()).serialize()
 
-        validator.getValidatedNin(token, Instant.now()).shouldBeLeft(VerificationError.HelseId("token is unsigned"))
+        validator.getValidatedNin(token, issuedAt).shouldBeLeft(VerificationError.HelseId("token is unsigned"))
     }
 
     "malformed claims return the existing claims parse description" {
         val parts = helseIDCreator.getToken(alias = "docsigner", pid = "pid").split(".").toMutableList()
         parts[1] = Base64URL.encode("not-json").toString()
 
-        val failure = validator.getValidatedNin(parts.joinToString("."), Instant.now()).shouldBeLeft()
+        val failure = validator.getValidatedNin(parts.joinToString("."), issuedAt).shouldBeLeft()
             .shouldBeInstanceOf<VerificationError.HelseId>()
 
         failure.description shouldBe "Failed to parse claims"
@@ -442,7 +437,7 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
 
         validator.getNin(token) shouldBe Either.Right("pid")
         validator.getNin(jwt) shouldBe Either.Right("pid")
-        validator.getValidatedNin(token, jwt.jwtClaimsSet.issueTime.toInstant())
+        validator.getValidatedNin(token, jwt.jwtClaimsSet.issueTime.toKotlinInstant())
             .shouldBeLeft(VerificationError.HelseId("Token does not contain required audience"))
     }
 
@@ -455,7 +450,7 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
 
     "validated lookup permits a signed token without a PID claim" {
         val token = helseIDCreator.getToken(alias = "docsigner", pid = null)
-        val issueTime = SignedJWT.parse(token).jwtClaimsSet.issueTime.toInstant()
+        val issueTime = SignedJWT.parse(token).jwtClaimsSet.issueTime.toKotlinInstant()
 
         validator.getValidatedNin(token, issueTime).shouldBeRight(null)
     }
@@ -469,7 +464,7 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
         val parts = token.split(".").toMutableList()
         parts[1] = Base64URL.encode(claims.toString()).toString()
 
-        val failure = validator.getValidatedNin(parts.joinToString("."), claims.issueTime.toInstant()).shouldBeLeft()
+        val failure = validator.getValidatedNin(parts.joinToString("."), claims.issueTime.toKotlinInstant()).shouldBeLeft()
             .shouldBeInstanceOf<VerificationError.HelseId>()
 
         failure.description shouldBe expected.message
@@ -609,12 +604,12 @@ internal class HelseIdTokenValidatorSpec : StringSpec({
 internal fun timestampAndErrorPairs(): List<Pair<Instant, String>> {
     return listOf(
         Pair(
-            OffsetDateTime.parse("2018-12-10T13:51:00.000+01:00").toInstant(),
-            "Mon Dec 10 13:51:00 CET 2018 is before not-before time Tue Dec 11 12:52:29 CET 2018"
+            Instant.parse("2018-12-10T13:51:00.000+01:00"),
+            "2018-12-10T13:51:00+01:00 is before not-before time 2018-12-11T12:52:29+01:00"
         ),
         Pair(
-            OffsetDateTime.parse("2018-12-12T13:51:00.000+01:00").toInstant(),
-            "Wed Dec 12 13:51:00 CET 2018 is after expiry time Tue Dec 11 13:52:29 CET 2018"
+            Instant.parse("2018-12-12T13:51:00.000+01:00"),
+            "2018-12-12T13:51:00+01:00 is after expiry time 2018-12-11T13:52:29+01:00"
         )
     )
 }

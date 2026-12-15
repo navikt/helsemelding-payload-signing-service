@@ -1,5 +1,6 @@
 package no.nav.helsemelding.payloadsigning.verify.validation.certificate.testutils
 
+import no.nav.helsemelding.payloadsigning.verify.util.toJavaDate
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.BasicConstraints
 import org.bouncycastle.asn1.x509.CRLReason
@@ -16,7 +17,9 @@ import java.security.KeyPairGenerator
 import java.security.Security
 import java.security.cert.X509CRL
 import java.security.cert.X509Certificate
-import java.util.Date
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Instant
 
 /**
  * Test-hjelper for å generere selvsignerte CA-sertifikater og CRL-er signert av dem,
@@ -34,14 +37,14 @@ object CRLTestFactory {
     fun generateSelfSignedCaCertificate(
         subject: X500Name,
         keyPair: KeyPair,
-        notBefore: Date = Date(System.currentTimeMillis() - 86_400_000L),
-        notAfter: Date = Date(System.currentTimeMillis() + 365L * 86_400_000L)
+        notBefore: Instant = Clock.System.now() - 1.days,
+        notAfter: Instant = Clock.System.now() + 365.days
     ): X509Certificate {
         val builder = JcaX509v3CertificateBuilder(
             subject,
-            BigInteger.valueOf(System.currentTimeMillis()),
-            notBefore,
-            notAfter,
+            BigInteger.valueOf(Clock.System.now().toEpochMilliseconds()),
+            notBefore.toJavaDate(),
+            notAfter.toJavaDate(),
             subject,
             keyPair.public
         )
@@ -53,15 +56,15 @@ object CRLTestFactory {
     fun generateCrl(
         issuer: X500Name,
         signingKeyPair: KeyPair,
-        thisUpdate: Date,
-        nextUpdate: Date,
-        revoked: List<Pair<BigInteger, Date>> = emptyList(),
+        thisUpdate: Instant,
+        nextUpdate: Instant,
+        revoked: List<Pair<BigInteger, Instant>> = emptyList(),
         revocationReason: Int = CRLReason.privilegeWithdrawn
     ): X509CRL {
-        val builder = X509v2CRLBuilder(issuer, thisUpdate)
-        builder.setNextUpdate(nextUpdate)
+        val builder = X509v2CRLBuilder(issuer, thisUpdate.toJavaDate())
+        builder.setNextUpdate(nextUpdate.toJavaDate())
         revoked.forEach { (serial, revocationDate) ->
-            builder.addCRLEntry(serial, revocationDate, revocationReason)
+            builder.addCRLEntry(serial, revocationDate.toJavaDate(), revocationReason)
         }
         val signer = JcaContentSignerBuilder("SHA256withRSA").build(signingKeyPair.private)
         return JcaX509CRLConverter().setProvider("BC").getCRL(builder.build(signer))
@@ -73,14 +76,14 @@ object CRLTestFactory {
         serialNumber: BigInteger,
         caKeyPair: KeyPair,
         subjectKeyPair: KeyPair = generateKeyPair(),
-        notBefore: Date = Date(System.currentTimeMillis() - 86_400_000L),
-        notAfter: Date = Date(System.currentTimeMillis() + 365L * 86_400_000L)
+        notBefore: Instant = Clock.System.now() - 1.days,
+        notAfter: Instant = Clock.System.now() + 365.days
     ): X509Certificate {
         val builder = JcaX509v3CertificateBuilder(
             issuer,
             serialNumber,
-            notBefore,
-            notAfter,
+            notBefore.toJavaDate(),
+            notAfter.toJavaDate(),
             subject,
             subjectKeyPair.public
         )

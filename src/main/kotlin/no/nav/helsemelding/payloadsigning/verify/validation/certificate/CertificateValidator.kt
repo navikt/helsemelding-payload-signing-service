@@ -7,6 +7,7 @@ import no.nav.helsemelding.payloadsigning.config
 import no.nav.helsemelding.payloadsigning.keystore.KeyStoreManager
 import no.nav.helsemelding.payloadsigning.verify.error.VerificationError
 import no.nav.helsemelding.payloadsigning.verify.util.isSelfIssued
+import no.nav.helsemelding.payloadsigning.verify.util.toJavaDate
 import org.bouncycastle.asn1.x509.CRLDistPoint
 import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
@@ -23,8 +24,8 @@ import java.security.cert.PKIXBuilderParameters
 import java.security.cert.TrustAnchor
 import java.security.cert.X509CertSelector
 import java.security.cert.X509Certificate
-import java.time.Instant
-import java.util.Date
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 class CertificateValidator(
     private val crlChecker: CRLChecker,
@@ -42,7 +43,7 @@ class CertificateValidator(
         ensure(!selfIssued) {
             VerificationError.Certificate("Certificate is self-signed")
         }
-        checkValidityAt(certificate, Instant.now()).bind()
+        checkValidityAt(certificate, Clock.System.now()).bind()
         checkCertificateAgainstTrustedCa(certificate).bind()
         checkCRL(certificate).bind()
     }
@@ -73,14 +74,14 @@ class CertificateValidator(
         val trustAnchors = trustedRootCertificates.map { TrustAnchor(it, null) }.toSet()
         val params = PKIXBuilderParameters(trustAnchors, selector)
         params.isRevocationEnabled = false
-        params.date = Date.from(Instant.now())
+        params.date = Clock.System.now().toJavaDate()
         params.addCertStore(CertStore.getInstance("Collection", CollectionCertStoreParameters(intermediateCertificates), provider))
         return params
     }
 
     fun checkValidityAt(certificate: X509Certificate, instant: Instant): Either<VerificationError, Unit> =
         Either.catch {
-            certificate.checkValidity(Date(instant.toEpochMilli()))
+            certificate.checkValidity(instant.toJavaDate())
         }.mapLeft { cause ->
             when (cause) {
                 is CertificateExpiredException -> VerificationError.Certificate(

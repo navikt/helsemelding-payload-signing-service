@@ -24,6 +24,7 @@ dependencyResolutionManagement {
             version("logback", "1.4.11")
             version("logstash", "7.4")
             version("bouncycastle", "1.76")
+            version("kotlinx-datetime", "0.8.0")
             version("kotlinx-serialization", "1.9.0")
             version("santuario", "3.0.6")
 
@@ -78,6 +79,7 @@ dependencyResolutionManagement {
             bundle("logging", listOf("logback-classic", "logback-logstash"))
             bundle("bouncycastle", listOf("bcpkix-jdk18on", "bcprov-jdk18on"))
 
+            library("kotlinx-datetime", "org.jetbrains.kotlinx", "kotlinx-datetime").versionRef("kotlinx-datetime")
             library("kotlinx-serialization-json", "org.jetbrains.kotlinx", "kotlinx-serialization-json").versionRef("kotlinx-serialization")
         }
 

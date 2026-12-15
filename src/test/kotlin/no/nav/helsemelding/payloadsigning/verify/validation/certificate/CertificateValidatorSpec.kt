@@ -25,9 +25,10 @@ import java.math.BigInteger
 import java.security.cert.CertificateExpiredException
 import java.security.cert.CertificateNotYetValidException
 import java.security.cert.X509Certificate
-import java.time.Instant
-import java.util.Date
 import javax.security.auth.x500.X500Principal
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 
 class CertificateValidatorSpec : StringSpec({
 
@@ -86,15 +87,15 @@ class CertificateValidatorSpec : StringSpec({
             serialNumber = BigInteger.valueOf(1337),
             caKeyPair = caKeyPair
         )
-        val now = Date()
+        val now = Clock.System.now()
         val crlFile = CRLTestFactory.generateCrl(
             issuer = issuer,
             signingKeyPair = caKeyPair,
-            thisUpdate = Date(now.time - 60_000),
-            nextUpdate = Date(now.time + 3_600_000),
+            thisUpdate = now - 1.minutes,
+            nextUpdate = now + 1.hours,
             revoked = listOf(BigInteger.valueOf(1337) to now)
         )
-        val crl = CRL(issuer, "url", crlFile, Instant.now())
+        val crl = CRL(issuer, "url", crlFile, now)
         val crlRetriever = mockk<CRLRetriever>()
         coEvery { crlRetriever.updateAllCRLs() } returns listOf(crl)
         val crlChecker = CRLChecker(crlRetriever, trustStore)
@@ -117,18 +118,19 @@ class CertificateValidatorSpec : StringSpec({
         val expired = CertificateExpiredException("expiry")
         every { certificate.checkValidity(any()) } throws expired
 
-        validator.checkValidityAt(certificate, Instant.now()).shouldBeLeft(
+        val now = Clock.System.now()
+        validator.checkValidityAt(certificate, now).shouldBeLeft(
             VerificationError.Certificate("Certificate expired <expiry>", expired)
         )
         val future = CertificateNotYetValidException("future")
         every { certificate.checkValidity(any()) } throws future
-        validator.checkValidityAt(certificate, Instant.now()).shouldBeLeft(
+        validator.checkValidityAt(certificate, now).shouldBeLeft(
             VerificationError.Certificate("Certificate is not yet valid <future>", future)
         )
 
         val unexpected = IllegalStateException()
         every { certificate.checkValidity(any()) } throws unexpected
-        validator.checkValidityAt(certificate, Instant.now()).shouldBeLeft(
+        validator.checkValidityAt(certificate, now).shouldBeLeft(
             VerificationError.Unexpected("Could not check certificate validity", unexpected)
         )
     }

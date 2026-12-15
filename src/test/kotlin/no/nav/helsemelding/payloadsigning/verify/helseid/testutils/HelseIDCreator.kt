@@ -19,22 +19,21 @@ import com.nimbusds.jose.util.Base64URL
 import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.SignedJWT
 import no.nav.helsemelding.payloadsigning.verify.helseid.HelseIdTokenValidator
+import no.nav.helsemelding.payloadsigning.verify.util.toJavaDate
 import java.net.URI
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.NoSuchAlgorithmException
 import java.security.interfaces.RSAPublicKey
 import java.util.Base64
-import java.util.Date
 import java.util.UUID
-import kotlin.math.floor
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Instant
 
 private const val TEST_ISSUER = "https://helseid-sts.test.nhn.no"
 
 class HelseIDCreator(pathToKeystore: String, keystoreType: String = "jks", private val password: CharArray) {
-
-    private val MS_IN_A_DAY = 24 * 60 * 60 * 1000
-    private val EXPIRATION_DAYS = 100L
 
     private val keyStore: KeyStore = SecurityUtils.createKeyStore(pathToKeystore, keystoreType, password)
 
@@ -61,48 +60,37 @@ class HelseIDCreator(pathToKeystore: String, keystoreType: String = "jks", priva
         scopes: List<String> = listOf(HelseIdTokenValidator.SUPPORTED_SCOPES.first()),
         algorithm: JWSAlgorithm = JWSAlgorithm.RS256,
         type: JOSEObjectType = JOSEObjectType.JWT,
-        jwk: JWK? = null
+        jwk: JWK? = null,
+        issuedAt: Instant = Clock.System.now(),
+        authenticatedAt: Instant? = issuedAt
     ): String {
-        return getSignedJWT(alias, pid, audiences, scopes, algorithm, type, jwk).serialize()
-    }
-
-    private fun getSignedJWT(
-        alias: String? = null,
-        pid: String?,
-        audiences: List<String>,
-        scopes: List<String>,
-        algorithm: JWSAlgorithm,
-        type: JOSEObjectType,
-        jwk: JWK?
-    ): SignedJWT {
-        val claimsSet = createClaimSet(pid, audiences, scopes)
+        val claimsSet = createClaimSet(pid, audiences, scopes, issuedAt, authenticatedAt)
         return when {
             alias != null -> signWithCertificate(alias, algorithm, type, claimsSet)
             jwk != null -> signWithJWK(algorithm, type, jwk, claimsSet)
             else -> throw IllegalArgumentException("need alias or jwk to sign")
-        }
+        }.serialize()
     }
 
     private fun createClaimSet(
         pid: String?,
         audiences: List<String>,
-        scopes: List<String>
+        scopes: List<String>,
+        issuedAt: Instant,
+        authenticatedAt: Instant?
     ): JWTClaimsSet? {
-        val now = Date()
-        val expirationTime = Date(now.time + MS_IN_A_DAY * EXPIRATION_DAYS)
         val clientId = UUID.randomUUID().toString()
         val claimsSet = JWTClaimsSet.Builder()
             .subject(hash(clientId + pid.orEmpty()))
             .issuer(TEST_ISSUER)
-            .expirationTime(expirationTime)
+            .expirationTime((issuedAt + 100.days).toJavaDate())
             .audience(
                 audiences
             )
-            .issueTime(now)
-            .notBeforeTime(now)
+            .issueTime(issuedAt.toJavaDate())
+            .notBeforeTime(issuedAt.toJavaDate())
             .claim("client_id", clientId)
-            .claim("auth_time", floor(now.time / 1000.0))
-            .claim("iat", floor(now.time / 1000.0))
+            .apply { authenticatedAt?.let { claim("auth_time", it.epochSeconds) } }
             .claim("idp", "testidp-oidc")
             .claim("helseid://claims/identity/security_level", "4")
             .claim("helseid://claims/hpr/hpr_number", listOf("431001110"))

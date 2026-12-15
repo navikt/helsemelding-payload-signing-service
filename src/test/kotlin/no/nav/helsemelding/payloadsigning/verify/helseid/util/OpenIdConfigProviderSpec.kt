@@ -11,16 +11,19 @@ import io.mockk.verify
 import no.nav.helsemelding.payloadsigning.config
 import java.io.IOException
 import java.net.URI
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneOffset
 import java.util.concurrent.CancellationException
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 class OpenIdConfigProviderSpec : StringSpec({
     val settings = config().helseId
     val start = Instant.parse("2026-01-01T00:00:00Z")
-    val fixedClock = Clock.fixed(start, ZoneOffset.UTC)
+    val fixedClock = object : Clock {
+        override fun now() = start
+    }
 
     "successful metadata is cached for both properties" {
         val metadata = mockk<OIDCProviderMetadata>()
@@ -78,19 +81,20 @@ class OpenIdConfigProviderSpec : StringSpec({
 
     "metadata expires at the exact age limit measured from load completion" {
         var now = start
-        val clock = mockk<Clock>()
-        every { clock.instant() } answers { now }
+        val clock = object : Clock {
+            override fun now() = now
+        }
         val discovery = OpenIdDiscovery(settings.copy(openIdConfigCacheTime = 10_500.milliseconds), clock) {
-            val issuer = Issuer("https://issuer.example.test/${now.epochSecond}")
-            now = now.plusSeconds(2)
+            val issuer = Issuer("https://issuer.example.test/${now.epochSeconds}")
+            now += 2.seconds
             mockk<OIDCProviderMetadata> { every { this@mockk.issuer } returns issuer }
         }
 
         val firstIssuer = discovery.issuer
-        val expiresAt = start.plusMillis(12_500)
-        now = expiresAt.minusNanos(1)
+        val expiresAt = start + 12_500.milliseconds
+        now = expiresAt - 1.nanoseconds
         discovery.issuer shouldBe firstIssuer
         now = expiresAt
-        discovery.issuer shouldBe "https://issuer.example.test/${expiresAt.epochSecond}"
+        discovery.issuer shouldBe "https://issuer.example.test/${expiresAt.epochSeconds}"
     }
 })

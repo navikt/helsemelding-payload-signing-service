@@ -9,7 +9,7 @@ import no.nav.helsemelding.payloadsigning.verify.ocspstatus.CertificateMetadataR
 import no.nav.helsemelding.payloadsigning.verify.ocspstatus.OcspStatusService
 import org.w3c.dom.Document
 import java.security.cert.X509Certificate
-import java.time.Instant
+import kotlin.time.Instant
 
 class NinResolver(
     private val tokenValidator: HelseIdTokenValidator = HelseIdTokenValidator(),
