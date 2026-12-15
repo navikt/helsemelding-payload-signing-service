@@ -92,7 +92,7 @@ private fun getSSN(ssnExtension: Extension?): Either<VerificationError, String> 
                     it.message ?: "Unknown error during OCSP request",
                     it
                 )
-            },
+            }
         )
     } ?: run {
         log.warn { "OCSP national identity number extension is null" }
