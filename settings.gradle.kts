@@ -24,7 +24,11 @@ dependencyResolutionManagement {
             version("logback", "1.4.11")
             version("logstash", "7.4")
             version("bouncycastle", "1.76")
+            version("kotlinx-datetime", "0.8.0")
             version("kotlinx-serialization", "1.9.0")
+            version("santuario", "3.0.6")
+
+            library("apache-santuario", "org.apache.santuario", "xmlsec").versionRef("santuario")
 
             library("arrow-core", "io.arrow-kt", "arrow-core").versionRef("arrow")
             library("arrow-functions", "io.arrow-kt", "arrow-functions").versionRef("arrow")
@@ -75,6 +79,7 @@ dependencyResolutionManagement {
             bundle("logging", listOf("logback-classic", "logback-logstash"))
             bundle("bouncycastle", listOf("bcpkix-jdk18on", "bcprov-jdk18on"))
 
+            library("kotlinx-datetime", "org.jetbrains.kotlinx", "kotlinx-datetime").versionRef("kotlinx-datetime")
             library("kotlinx-serialization-json", "org.jetbrains.kotlinx", "kotlinx-serialization-json").versionRef("kotlinx-serialization")
         }
 
@@ -84,6 +89,7 @@ dependencyResolutionManagement {
             version("ktor-server-test", "3.0.3")
             version("kotest", "5.9.1")
             version("mock-oauth2", "2.1.2")
+            version("mockk", "1.13.10")
             version("testcontainers", "1.18.1")
             version("kotest-extensions", "2.0.2")
             version("turbine", "1.2.0")
@@ -91,6 +97,7 @@ dependencyResolutionManagement {
             library("ktor-server-test-host", "io.ktor", "ktor-server-test-host").versionRef("ktor-server-test")
             library("ktor-client-mock", "io.ktor", "ktor-client-mock").versionRef("ktor")
             library("mock-oauth2-server", "no.nav.security", "mock-oauth2-server").versionRef("mock-oauth2")
+            library("mockk", "io.mockk", "mockk").versionRef("mockk")
 
             library("kotest-runner-junit5", "io.kotest", "kotest-runner-junit5").versionRef("kotest")
             library("kotest-framework-datatest", "io.kotest", "kotest-framework-datatest").versionRef("kotest")

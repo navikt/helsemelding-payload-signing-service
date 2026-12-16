@@ -1,7 +1,7 @@
 package no.nav.helsemelding.payloadsigning.client
 
 import java.net.URL
-import java.time.Duration
+import kotlin.time.Duration
 
 internal data class Config(
     val azureAuth: AzureAuth,

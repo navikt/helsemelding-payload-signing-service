@@ -14,24 +14,29 @@ import io.ktor.http.ContentType.Application.Json
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
-import io.ktor.server.application.install
-import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.authenticate
 import io.ktor.server.config.MapApplicationConfig
-import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.micrometer.prometheus.PrometheusConfig
 import io.micrometer.prometheus.PrometheusMeterRegistry
 import io.mockk.mockk
-import no.nav.helsemelding.payloadsigning.auth.AuthConfig
+import no.nav.helsemelding.payloadsigning.keystore.KeyStoreManager
 import no.nav.helsemelding.payloadsigning.model.Direction
 import no.nav.helsemelding.payloadsigning.model.PayloadRequest
 import no.nav.helsemelding.payloadsigning.model.PayloadResponse
+import no.nav.helsemelding.payloadsigning.plugin.configureAuthentication
 import no.nav.helsemelding.payloadsigning.plugin.externalRoutes
 import no.nav.helsemelding.payloadsigning.service.ProcessingService
+import no.nav.helsemelding.payloadsigning.service.SigningService
+import no.nav.helsemelding.payloadsigning.service.VerifySignatureService
+import no.nav.helsemelding.payloadsigning.verify.helseid.HelseIdTokenValidator
+import no.nav.helsemelding.payloadsigning.verify.helseid.NinResolver
+import no.nav.helsemelding.payloadsigning.verify.ocspstatus.OcspStatusService
+import no.nav.helsemelding.payloadsigning.verify.testutils.testMetadataReader
+import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLChecker
+import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CRLRetriever
+import no.nav.helsemelding.payloadsigning.verify.validation.certificate.CertificateValidator
 import no.nav.security.mock.oauth2.MockOAuth2Server
-import no.nav.security.token.support.v3.tokenValidationSupport
-import org.junit.jupiter.api.Assertions
 import org.w3c.dom.Document
 import java.io.InputStream
 import javax.xml.parsers.DocumentBuilderFactory
@@ -41,7 +46,7 @@ class ApplicationTest : StringSpec({
     lateinit var mockOAuth2Server: MockOAuth2Server
 
     val validAudience = config().azureAuth.appScope.value
-    val invalidAudience = "api://dev-fss.team-emottak.some-other-service/.default"
+    val invalidAudience = "api://dev-gcp.helsemelding.some-other-service/.default"
 
     val getToken: (String) -> SignedJWT = { audience: String ->
         mockOAuth2Server.issueToken(
@@ -53,6 +58,10 @@ class ApplicationTest : StringSpec({
 
     beforeSpec {
         mockOAuth2Server = MockOAuth2Server().also { it.start(port = 3344) }
+    }
+
+    afterSpec {
+        mockOAuth2Server.shutdown()
     }
 
     "Root endpoint should return OK" {
@@ -111,7 +120,7 @@ class ApplicationTest : StringSpec({
             // Prepare unsigned XML message
             val unsignedMessageBytes = this::class.java.classLoader.getResourceAsStream("test.xml")!!.readBytes()
             val unsignedDocument = createDocument(unsignedMessageBytes.inputStream())
-            Assertions.assertEquals(0, unsignedDocument.getElementsByTagName("Signature").length)
+            unsignedDocument.getElementsByTagName("Signature").length shouldBe 0
 
             // Send POST request to /payload
             val request = PayloadRequest(
@@ -128,7 +137,7 @@ class ApplicationTest : StringSpec({
             // Verify that message is signed now
             val payloadResponse = response.body<PayloadResponse>()
             val signedDocument = createDocument(payloadResponse.bytes.inputStream())
-            Assertions.assertEquals(1, signedDocument.getElementsByTagName("Signature").length)
+            signedDocument.getElementsByTagName("Signature").length shouldBe 1
         }
     }
 }) {
@@ -149,9 +158,7 @@ fun withExternalRoutes(
     testApplication {
         install(io.ktor.server.plugins.contentnegotiation.ContentNegotiation) { json() }
         if (useAuthentication) {
-            install(Authentication) {
-                tokenValidationSupport(config().azureAuth.issuer.value, AuthConfig.getTokenSupportConfig())
-            }
+            application { configureAuthentication() }
         }
         routing {
             if (useAuthentication) {
@@ -174,6 +181,28 @@ fun withTestApplication(
     block: suspend (HttpClient) -> Unit
 ) {
     testApplication {
+        val keyStoreManager = KeyStoreManager(*config().keyStoreConfigs.toTypedArray())
+        val signingService = SigningService(keyStoreManager)
+        val certificateAuthorities = config().certificateAuthorities
+        val certificateValidator = CertificateValidator(
+            crlChecker = CRLChecker(
+                crlRetriever = CRLRetriever(
+                    httpClient = client,
+                    issuerList = certificateAuthorities.filter { it.crlUrl != null }.associate { it.dn to it.crlUrl!! }
+                )
+            )
+        )
+
+        val helseIdTokenValidator = HelseIdTokenValidator()
+        val metadataReader = testMetadataReader()
+        val ocspStatusService = OcspStatusService(client, keyStoreManager, certificateAuthorities, metadataReader)
+        val verifySignatureService = VerifySignatureService(
+            certificateValidator,
+            ninResolver = NinResolver(helseIdTokenValidator, ocspStatusService),
+            metadataReader = metadataReader
+        )
+        val processingService = ProcessingService(signingService, verifySignatureService)
+
         environment {
             config = MapApplicationConfig(
                 "azureAuth.issuer" to config().azureAuth.issuer.value,
@@ -182,7 +211,7 @@ fun withTestApplication(
                 "azureAuth.appScope" to config().azureAuth.appScope.value
             )
         }
-        application(payloadProcessingModule(meterRegistry))
+        application(payloadProcessingModule(processingService, meterRegistry, helseId = {}))
         val client = createClient {
             install(ContentNegotiation) { json() }
         }

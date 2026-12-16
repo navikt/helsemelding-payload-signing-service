@@ -1,6 +1,5 @@
 package no.nav.helsemelding.payloadsigning.plugin
 
-import arrow.core.Either
 import arrow.core.getOrElse
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.http.HttpStatusCode
@@ -17,11 +16,11 @@ import io.ktor.server.routing.routing
 import io.micrometer.prometheus.PrometheusMeterRegistry
 import kotlinx.serialization.Serializable
 import no.nav.helsemelding.payloadsigning.config
-import no.nav.helsemelding.payloadsigning.model.Direction
 import no.nav.helsemelding.payloadsigning.model.PayloadRequest
-import no.nav.helsemelding.payloadsigning.model.PayloadResponse
 import no.nav.helsemelding.payloadsigning.service.ProcessingError
 import no.nav.helsemelding.payloadsigning.service.ProcessingService
+import no.nav.helsemelding.payloadsigning.verify.error.toPayloadError
+import no.nav.helsemelding.payloadsigning.verify.model.model.IncomingPayloadResponse
 
 private val log = KotlinLogging.logger {}
 
@@ -30,10 +29,11 @@ data class ErrorResponse(val error: String)
 
 fun Application.configureRoutes(
     processingService: ProcessingService,
-    registry: PrometheusMeterRegistry
+    registry: PrometheusMeterRegistry,
+    helseId: () -> Unit
 ) {
     routing {
-        internalRoutes(registry)
+        internalRoutes(registry, helseId)
 
         authenticate(config().azureAuth.issuer.value) {
             externalRoutes(processingService)
@@ -42,7 +42,8 @@ fun Application.configureRoutes(
 }
 
 fun Route.internalRoutes(
-    registry: PrometheusMeterRegistry
+    registry: PrometheusMeterRegistry,
+    helseId: () -> Unit
 ) {
     get("/prometheus") {
         call.respond(registry.scrape())
@@ -54,6 +55,10 @@ fun Route.internalRoutes(
         get("/health/readiness") {
             call.respondText("I'm ready! :)")
         }
+        get("/helseid") {
+            helseId()
+            call.respondText("HelseID JWKS is reachable")
+        }
     }
 }
 
@@ -63,25 +68,37 @@ fun Route.externalRoutes(processingService: ProcessingService) {
     }
 
     postPayload(processingService)
+    postVerifySignature(processingService)
 }
 
 fun Route.postPayload(processingService: ProcessingService) = post("/payload") {
     val request = call.receive<PayloadRequest>()
     log.debug { "PayloadRequest request received" }
 
-    val result: Either<ProcessingError, PayloadResponse> = when (request.direction) {
-        Direction.IN -> processingService.processIncoming(request)
-        Direction.OUT -> processingService.processOutgoing(request)
-    }
-
     val (status, body) =
-        result
+        processingService.processOutgoing(request)
             .onLeft { log.error { "POSTing payload failed: $it" } }
             .map { HttpStatusCode.OK to it }
             .mapLeft(ProcessingError::toHttpResponse)
             .getOrElse { it }
 
     call.respond(status, body)
+}
+
+fun Route.postVerifySignature(processingService: ProcessingService) = post("/verify") {
+    val request = call.receive<PayloadRequest>()
+    log.debug { "PayloadRequest request received" }
+
+    processingService.processIncoming(request).fold(
+        ifLeft = { verificationError ->
+            log.warn { "Payload verification failed: ${verificationError::class.simpleName}" }
+            call.respond(
+                HttpStatusCode.BadRequest,
+                IncomingPayloadResponse.failure(verificationError.toPayloadError())
+            )
+        },
+        ifRight = { response -> call.respond(HttpStatusCode.OK, response) }
+    )
 }
 
 private fun ProcessingError.toHttpResponse(): Pair<HttpStatusCode, ErrorResponse> =

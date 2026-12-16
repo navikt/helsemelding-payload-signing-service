@@ -14,7 +14,6 @@ spec:
     application:
       enabled: true
       allowAllUsers: true
-  webproxy: true
   image: {{image}}
   liveness:
     path: "/internal/health/liveness"
@@ -56,6 +55,17 @@ spec:
     - "https://helsemelding-payload-signing-service.intern.dev.nav.no"
   accessPolicy:
     outbound:
+      external:
+        - host: helseid-sts.test.nhn.no
+        - host: crl.test4.buypassca.com
+          ports:
+            - port: 80
+        - host: ocspbs.test4.buypassca.com
+          ports:
+            - port: 80
+        - host: pno.test4.buypassca.com
+        - host: crl.test.commfides.com
+        - host: ocsp1.test.commfides.com
     inbound:
       rules:
         - application: outbound-processing-service
